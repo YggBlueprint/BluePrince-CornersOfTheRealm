@@ -1,0 +1,369 @@
+{
+  "format": 1,
+  "name": "Effigy Chamber",
+  "prefix": "CotR ",
+  "headline": "<color=#8FAEE8>Effigy</color> Chamber",
+  "description": "An ancient octagonal black-slate ritual sanctum beneath Orinda Aries. A cool lunar shaft pierces the fractured dome onto a stepped obsidian dais ringed by silver runes.",
+  "rarity": 4,
+  "gemCost": 0,
+  "shape": "deadend",
+  "tags": [
+    "Black",
+    "DeadEnds"
+  ],
+  "initialAvailability": "locked",
+  "unlockCondition": {
+    "type": "foundFloorplan",
+    "id": "ORINDIAN_CASTLE_ONLY"
+  },
+  "placement": {
+    "lists": [
+      "CORNER - RARE"
+    ],
+    "copies": 1
+  },
+  "model": {
+    "colors": {
+      "rune_floor": "#D0D6E2",
+      "slate_wall": "#CFD6E4",
+      "dais_marble": "#D8DEE8",
+      "dome_slate": "#C4CCE0",
+      "effigy_banner": "#D4D6E4",
+      "monolith_stone": "#505255",
+      "dome_rib": "#404245",
+      "obsidian_dais": "#37383B",
+      "basalt_dark": "#2D2E31",
+      "aged_bronze": "#A88646",
+      "wrought_iron": "#2F3032",
+      "flame_amber": "#FFA23E",
+      "flame_core": "#FFE8A4",
+      "lunar_glow": "#B8D6FF"
+    },
+    "surfaces": {
+      "monolith_stone": "plain",
+      "dome_rib": "plain",
+      "obsidian_dais": "plain",
+      "basalt_dark": "plain",
+      "aged_bronze": "plain",
+      "wrought_iron": "plain"
+    },
+    "textures": {
+      "rune_floor": {
+        "image": "textures/effigy_rune_floor.png",
+        "metres": 9.92
+      },
+      "slate_wall": {
+        "image": "textures/slate_ashlar.png",
+        "metres": 2.35
+      },
+      "dais_marble": {
+        "image": "textures/dais_marble.png",
+        "metres": 2.2
+      },
+      "dome_slate": {
+        "image": "textures/dome_plaster.png",
+        "metres": 2.8
+      },
+      "effigy_banner": {
+        "image": "textures/effigy_banner.png",
+        "metres": 1.0
+      }
+    },
+    "glow": [
+      "lunar_glow",
+      "flame_amber",
+      "flame_core"
+    ],
+    "lines": {
+      "angle": 32,
+      "width": 0.006,
+      "outline": 0.011
+    },
+    "parts": [
+      {
+        "obj": "models/floor.obj"
+      },
+      {
+        "obj": "models/walls.obj"
+      },
+      {
+        "obj": "models/ceiling.obj",
+        "ceiling": true
+      },
+      {
+        "obj": "models/moonlight_fissure.obj",
+        "lines": false
+      },
+      {
+        "obj": "models/obsidian_dais.obj"
+      },
+      {
+        "obj": "models/lanterns.obj",
+        "lines": false
+      }
+    ],
+    "vanillaProps": [
+      {
+        "room": "Tomb",
+        "mesh": "Angel Statue",
+        "position": [
+          0.0,
+          0.28,
+          3.82
+        ],
+        "yaw": 180.0,
+        "scale": 1.08,
+        "color": "#9AA6BC"
+      },
+      {
+        "room": "Secret Garden",
+        "mesh": "Moon Symbol Statue",
+        "position": [
+          -2.55,
+          1.24,
+          3.65
+        ],
+        "yaw": 202.0,
+        "scale": 0.96,
+        "color": "#AEB8CC",
+        "collider": false
+      },
+      {
+        "room": "Chapel",
+        "mesh": "Ornate Standing Candle",
+        "position": [
+          -2.28,
+          0.0,
+          1.55
+        ],
+        "yaw": 24.0,
+        "scale": 0.98,
+        "color": "#A48446"
+      },
+      {
+        "room": "Chapel",
+        "mesh": "Ornate Standing Candle",
+        "position": [
+          2.42,
+          0.0,
+          0.72
+        ],
+        "yaw": -42.0,
+        "scale": 0.96,
+        "color": "#A48446"
+      },
+      {
+        "room": "Chapel",
+        "mesh": "Ornate Standing Candle",
+        "position": [
+          1.85,
+          0.0,
+          -2.05
+        ],
+        "yaw": 68.0,
+        "scale": 0.92,
+        "color": "#A48446"
+      },
+      {
+        "room": "Tomb",
+        "mesh": "Votive Stand",
+        "position": [
+          2.75,
+          0.0,
+          3.05
+        ],
+        "yaw": -36.0,
+        "scale": 1.0,
+        "color": "#585E70"
+      },
+      {
+        "room": "Treasure Trove",
+        "mesh": "Orinda Trunk",
+        "position": [
+          3.35,
+          0.0,
+          -0.35
+        ],
+        "yaw": -84.0,
+        "scale": 0.74,
+        "color": "#383E50",
+        "collider": false
+      },
+      {
+        "room": "Root Cellar",
+        "mesh": "Pot A",
+        "position": [
+          -2.42,
+          0.0,
+          -0.58
+        ],
+        "yaw": 52.0,
+        "scale": 0.96,
+        "color": "#8E7254"
+      },
+      {
+        "room": "Spare room",
+        "mesh": "Vase",
+        "position": [
+          -2.98,
+          0.0,
+          -0.95
+        ],
+        "yaw": 18.0,
+        "scale": 0.95,
+        "color": "#64728C"
+      },
+      {
+        "room": "Vault",
+        "mesh": "Tri-Pedestal",
+        "position": [
+          -2.85,
+          0.0,
+          -1.95
+        ],
+        "yaw": 28.0,
+        "scale": 1.0,
+        "color": "#4A546A"
+      },
+      {
+        "room": "Throne Room",
+        "mesh": "Triple CandleStick",
+        "position": [
+          -2.85,
+          0.85,
+          -1.95
+        ],
+        "yaw": -15.0,
+        "scale": 0.95,
+        "color": "#AE8A46",
+        "collider": false
+      },
+      {
+        "room": "Tomb",
+        "mesh": "Crates_C",
+        "position": [
+          2.95,
+          0.0,
+          -3.1
+        ],
+        "yaw": 22.0,
+        "scale": 0.92,
+        "color": "#58483C"
+      }
+    ],
+    "lights": [
+      {
+        "position": [
+          0.0,
+          4.95,
+          0.0
+        ],
+        "range": 12.0,
+        "intensity": 0.88,
+        "color": "#CCD4DC",
+        "spot": 66.0,
+        "aim": [
+          0.0,
+          0.42,
+          0.0
+        ],
+        "shadows": true
+      },
+      {
+        "position": [
+          2.75,
+          2.22,
+          2.42
+        ],
+        "range": 8.2,
+        "intensity": 0.46,
+        "color": "#FFA64E",
+        "spot": 0.0,
+        "shadows": false
+      },
+      {
+        "position": [
+          -2.75,
+          2.18,
+          -2.42
+        ],
+        "range": 8.0,
+        "intensity": 0.44,
+        "color": "#FFAA54",
+        "spot": 0.0,
+        "shadows": false
+      },
+      {
+        "position": [
+          0.0,
+          2.25,
+          0.4
+        ],
+        "range": 13.0,
+        "intensity": 0.34,
+        "color": "#A8AEBA",
+        "spot": 0.0,
+        "shadows": false
+      },
+      {
+        "position": [
+          0.0,
+          -1.5,
+          0.0
+        ],
+        "range": 24.0,
+        "intensity": 0.95,
+        "color": "#B0B4BC",
+        "spot": 0.0,
+        "reach": "ceiling",
+        "shadows": false
+      }
+    ],
+    "pickupSpot": [
+      0.0,
+      0.42,
+      0.0
+    ],
+    "shader": {
+      "_RampContrast": "9",
+      "_RampOffset": "0",
+      "_RampColor1": "#202226"
+    },
+    "card": {
+      "height": 12.0,
+      "fov": 54.0,
+      "hide": [
+        "ceiling",
+        "moonlight_fissure"
+      ]
+    }
+  },
+  "effects": [],
+  "cards": {
+    "north": "cards/effigy_chamber-north.png",
+    "east": "cards/effigy_chamber-east.png",
+    "south": "cards/effigy_chamber-south.png",
+    "west": "cards/effigy_chamber-west.png"
+  },
+  "audio": {
+    "ambienceClip": "stonebassy",
+    "reverbPreset": "Concerthall",
+    "reverbMinDistance": 7.2,
+    "reverbMaxDistance": 8.5,
+    "spatialLoops": [
+      {
+        "name": "CotR_EffigyOculusWind",
+        "clip": "Windy Shaft",
+        "position": [
+          0.0,
+          4.2,
+          0.0
+        ],
+        "volume": 0.12,
+        "minDistance": 2.0,
+        "maxDistance": 9.0,
+        "mixerGroup": "Background Fx"
+      }
+    ]
+  }
+}

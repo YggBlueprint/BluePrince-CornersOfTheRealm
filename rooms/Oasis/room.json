@@ -1,0 +1,662 @@
+{
+  "format": 1,
+  "name": "Oasis",
+  "prefix": "CotR ",
+  "headline": "<color=#D67AA8>Oasis</color>",
+  "description": "A sunlit Verra sanctuary domed like a turtleback shell around a turquoise mirage pool. Step into the water to emerge in another Oasis across the manor.",
+  "rarity": 2,
+  "gemCost": 0,
+  "shape": "deadend",
+  "tags": [
+    "Pink",
+    "DeadEnds"
+  ],
+  "initialAvailability": "locked",
+  "unlockCondition": {
+    "type": "foundFloorplan",
+    "id": "OASIS"
+  },
+  "placement": {
+    "lists": [
+      "CENTER - Tier 1",
+      "CENTER - Tier 2",
+      "EDGEPIERCE EAST",
+      "EDGEPIERCE WEST",
+      "CORNER - Tier 1"
+    ],
+    "copies": 2
+  },
+  "model": {
+    "colors": {
+      "sandstone_floor": "#E6DED6",
+      "inlay_terracotta": "#A45B50",
+      "plaster_rose": "#E8E0DF",
+      "plaster_rose_deep": "#C8B5B8",
+      "dome_plaster": "#E6DCDC",
+      "tile_dado_mosaic": "#E4E6E4",
+      "sandstone_arch": "#E4DCD4",
+      "sandstone_trim": "#C8AE9C",
+      "sandstone_step": "#D8C4B4",
+      "pool_basin_inner": "#336B72",
+      "pool_basin_mosaic": "#8CB8BC",
+      "mirage_water": "#EAF8F6",
+      "woven_verra_rug": "#E6DEDC",
+      "brass_turtle": "#94783A",
+      "brass_accent": "#B0904A",
+      "iron_dark": "#383332",
+      "palm_trunk": "#6E503B",
+      "palm_frond": "#3E6642",
+      "palm_frond_olive": "#5B7644",
+      "palm_frond_dry": "#5A6E40",
+      "date_cluster": "#987642",
+      "fern_deep": "#2F5438",
+      "soil_dark": "#46352A",
+      "terracotta_pot": "#9D5748",
+      "ceramic_teal": "#447C80",
+      "linen_cream": "#CFC4B0",
+      "silk_rose": "#A45B6A",
+      "door_trim_dark": "#5B3B34",
+      "oculus_glow": "#F4D7A8",
+      "lantern_glow": "#F6CF8E"
+    },
+    "surfaces": {
+      "palm_trunk": "knotty",
+      "door_trim_dark": "wood"
+    },
+    "textures": {
+      "sandstone_floor": {
+        "image": "textures/sandstone_floor.png",
+        "metres": 2.0
+      },
+      "plaster_rose": {
+        "image": "textures/wall_plaster_rose.png",
+        "metres": 2.6
+      },
+      "plaster_rose_deep": {
+        "image": "textures/wall_plaster_rose.png",
+        "metres": 2.6
+      },
+      "dome_plaster": {
+        "image": "textures/dome_plaster.png",
+        "metres": 2.8
+      },
+      "tile_dado_mosaic": {
+        "image": "textures/tile_dado_mosaic.png",
+        "metres": 1.15
+      },
+      "sandstone_arch": {
+        "image": "textures/stone_carved.png",
+        "metres": 1.85
+      },
+      "sandstone_trim": {
+        "image": "textures/stone_carved.png",
+        "metres": 1.7
+      },
+      "sandstone_step": {
+        "image": "textures/stone_carved.png",
+        "metres": 1.85
+      },
+      "pool_basin_mosaic": {
+        "image": "textures/mirage_water.png",
+        "metres": 1.0
+      },
+      "mirage_water": {
+        "image": "textures/mirage_water.png",
+        "metres": 1.0
+      },
+      "woven_verra_rug": {
+        "image": "textures/woven_verra_rug.png",
+        "metres": 1.0
+      }
+    },
+    "glow": [
+      "oculus_glow",
+      "lantern_glow"
+    ],
+    "lines": {
+      "angle": 34,
+      "width": 0.0055,
+      "outline": 0.01
+    },
+    "parts": [
+      {
+        "obj": "models/floor.obj"
+      },
+      {
+        "obj": "models/walls.obj"
+      },
+      {
+        "obj": "models/colonnade_columns.obj",
+        "lines": false
+      },
+      {
+        "obj": "models/colonnade_arches.obj",
+        "lines": false
+      },
+      {
+        "obj": "models/ceiling.obj",
+        "ceiling": true,
+        "lines": false
+      },
+      {
+        "obj": "models/mirage_pool.obj",
+        "lines": false
+      },
+      {
+        "obj": "models/date_palms.obj",
+        "lines": false
+      },
+      {
+        "obj": "models/oasis_decor.obj",
+        "lines": false
+      }
+    ],
+    "paintings": [
+      {
+        "position": [
+          -4.528,
+          2.12,
+          -0.46
+        ],
+        "yaw": 90.0,
+        "scale": 2.0
+      },
+      {
+        "position": [
+          -4.528,
+          2.12,
+          0.74
+        ],
+        "yaw": 90.0,
+        "scale": 2.0
+      }
+    ],
+    "vanillaProps": [
+      {
+        "room": "Secret Garden",
+        "mesh": "Stone Bench",
+        "position": [
+          -4.08,
+          0.0,
+          0.12
+        ],
+        "yaw": 94.0,
+        "scale": 0.96,
+        "color": "sandstone_arch",
+        "collider": true
+      },
+      {
+        "room": "Library",
+        "mesh": "End Table 3 Leg",
+        "position": [
+          -3.96,
+          0.0,
+          -1.22
+        ],
+        "yaw": 18.0,
+        "scale": 0.86,
+        "color": "door_trim_dark",
+        "collider": true
+      },
+      {
+        "room": "Dining Room",
+        "mesh": "Salad Bowl",
+        "position": [
+          -3.96,
+          0.77,
+          -1.22
+        ],
+        "yaw": -24.0,
+        "scale": 0.85,
+        "color": "ceramic_teal",
+        "collider": false
+      },
+      {
+        "room": "Chapel",
+        "mesh": "Ornate Standing Candle",
+        "position": [
+          -2.78,
+          0.0,
+          -3.56
+        ],
+        "yaw": 32.0,
+        "scale": 0.88,
+        "color": "brass_turtle",
+        "collider": true
+      },
+      {
+        "room": "Cloister",
+        "mesh": "Cube Pot",
+        "position": [
+          2.42,
+          0.0,
+          3.72
+        ],
+        "yaw": -14.0,
+        "scale": 0.95,
+        "color": "sandstone_trim",
+        "collider": true
+      },
+      {
+        "room": "Courtyard",
+        "mesh": "Pot A",
+        "position": [
+          4.12,
+          0.54,
+          0.8
+        ],
+        "yaw": 26.0,
+        "scale": 0.88,
+        "color": "terracotta_pot",
+        "collider": false
+      },
+      {
+        "room": "Spare room",
+        "mesh": "Vase",
+        "position": [
+          4.18,
+          0.54,
+          -0.44
+        ],
+        "yaw": -18.0,
+        "scale": 0.84,
+        "color": "ceramic_teal",
+        "collider": false
+      },
+      {
+        "room": "Throne Room",
+        "mesh": "Triple CandleStick",
+        "position": [
+          4.16,
+          0.54,
+          0.16
+        ],
+        "yaw": -95.0,
+        "scale": 0.86,
+        "color": "brass_accent",
+        "collider": false
+      },
+      {
+        "room": "Spare room",
+        "mesh": "Short Table Wicker",
+        "position": [
+          3.46,
+          0.0,
+          -3.2
+        ],
+        "yaw": -36.0,
+        "scale": 0.96,
+        "color": "sandstone_trim",
+        "collider": true
+      },
+      {
+        "room": "Nook",
+        "mesh": "Dining Tray",
+        "position": [
+          3.46,
+          0.51,
+          -3.2
+        ],
+        "yaw": -28.0,
+        "scale": 0.88,
+        "color": "brass_turtle",
+        "collider": false
+      },
+      {
+        "room": "Billiard Room",
+        "mesh": "Drinking Glass",
+        "position": [
+          3.38,
+          0.54,
+          -3.14
+        ],
+        "yaw": 12.0,
+        "scale": 0.82,
+        "color": "ceramic_teal",
+        "collider": false
+      },
+      {
+        "room": "Drawing Room",
+        "mesh": "Parlor Foot Stool",
+        "position": [
+          3.76,
+          0.0,
+          -1.72
+        ],
+        "yaw": -112.0,
+        "scale": 0.92,
+        "color": "silk_rose",
+        "collider": true
+      },
+      {
+        "room": "Courtyard",
+        "mesh": "Pot A",
+        "position": [
+          -1.68,
+          0.0,
+          4.02
+        ],
+        "yaw": 40.0,
+        "scale": 1.05,
+        "color": "terracotta_pot",
+        "collider": false
+      }
+    ],
+    "lights": [
+      {
+        "position": [
+          0.0,
+          4.8,
+          0.14
+        ],
+        "range": 14.5,
+        "intensity": 0.72,
+        "color": "#FFE2BC",
+        "spot": 106.0,
+        "aim": [
+          0.35,
+          0.0,
+          0.45
+        ],
+        "shadows": true
+      },
+      {
+        "position": [
+          0.0,
+          1.65,
+          0.2
+        ],
+        "range": 7.8,
+        "intensity": 0.24,
+        "color": "#8EE2DC",
+        "spot": 0.0,
+        "shadows": false
+      },
+      {
+        "position": [
+          -2.75,
+          2.25,
+          -0.35
+        ],
+        "range": 6.2,
+        "intensity": 0.3,
+        "color": "#FFD49C",
+        "spot": 0.0,
+        "shadows": false
+      },
+      {
+        "position": [
+          1.85,
+          2.28,
+          1.85
+        ],
+        "range": 6.5,
+        "intensity": 0.3,
+        "color": "#FFD6A2",
+        "spot": 0.0,
+        "shadows": false
+      },
+      {
+        "position": [
+          0.0,
+          2.75,
+          -0.45
+        ],
+        "range": 12.5,
+        "intensity": 0.28,
+        "color": "#E6C4C6",
+        "spot": 0.0,
+        "shadows": false
+      },
+      {
+        "position": [
+          0.0,
+          -1.5,
+          0.14
+        ],
+        "range": 16.5,
+        "intensity": 1.05,
+        "color": "#FFE4CA",
+        "spot": 0.0,
+        "reach": "ceiling",
+        "shadows": false
+      }
+    ],
+    "pickupSpot": [
+      0.0,
+      0.45,
+      -1.75
+    ],
+    "shader": {
+      "_RampContrast": "9",
+      "_RampOffset": "0",
+      "_RampColor1": "#4E5570",
+      "_SpecularOpacity": "0.05"
+    },
+    "card": {
+      "height": 12.0,
+      "fov": 54.0,
+      "hide": [
+        "ceiling"
+      ]
+    }
+  },
+  "effects": [
+    {
+      "on": "click",
+      "object": "mirage_pool",
+      "run": "expansion.oasis_mirage_pool",
+      "once": false,
+      "args": {}
+    }
+  ],
+  "cards": {
+    "north": "cards/oasis-north.png",
+    "east": "cards/oasis-east.png",
+    "south": "cards/oasis-south.png",
+    "west": "cards/oasis-west.png"
+  },
+  "audio": {
+    "ambienceClip": "Pool Ambience",
+    "reverbPreset": "Stoneroom",
+    "reverbMinDistance": 6.2,
+    "reverbMaxDistance": 6.2,
+    "spatialLoops": [
+      {
+        "name": "CotR_OasisWaterDrip",
+        "clip": "drip loop I",
+        "position": [
+          0.0,
+          0.45,
+          0.2
+        ],
+        "volume": 0.12,
+        "minDistance": 1.5,
+        "maxDistance": 8.0,
+        "mixerGroup": "Background Fx"
+      }
+    ]
+  },
+  "loot": {
+    "dropModifier": 0,
+    "minDrops": 0,
+    "maxDrops": 4,
+    "specialItems": [
+      {
+        "item": "SLEEPING MASK",
+        "position": [
+          -4.05,
+          0.673,
+          0.1
+        ],
+        "yaw": -62.0
+      },
+      {
+        "item": "COMPASS",
+        "position": [
+          3.22,
+          0.51,
+          -3.02
+        ],
+        "yaw": 24.0
+      },
+      {
+        "item": "COIN PURSE",
+        "position": [
+          4.2,
+          0.54,
+          -0.15
+        ],
+        "yaw": -115.0
+      },
+      {
+        "item": "LUCKY RABBIT'S FOOT",
+        "position": [
+          -0.14,
+          1.1,
+          4.28
+        ],
+        "yaw": 22.0,
+        "pitch": 90.0
+      },
+      {
+        "item": "IVORY DICE",
+        "position": [
+          0.76,
+          1.1,
+          4.3
+        ],
+        "yaw": -32.0
+      },
+      {
+        "item": "TREASURE MAP",
+        "position": [
+          -3.22,
+          0.015,
+          0.42
+        ],
+        "yaw": 74.0
+      },
+      {
+        "item": "SALT SHAKER",
+        "position": [
+          4.2,
+          0.54,
+          0.5
+        ],
+        "yaw": 40.0
+      }
+    ],
+    "basicItems": [
+      {
+        "item": "3 COINS",
+        "position": [
+          -0.8,
+          1.1,
+          4.3
+        ],
+        "yaw": 15.0
+      },
+      {
+        "item": "2 COINS",
+        "position": [
+          0.55,
+          0.45,
+          -1.13
+        ],
+        "yaw": -28.0
+      },
+      {
+        "item": "ORANGE",
+        "position": [
+          4.2,
+          0.54,
+          -0.68
+        ],
+        "yaw": 12.0
+      },
+      {
+        "item": "APPLE WITH LEAF",
+        "position": [
+          -0.55,
+          0.45,
+          -1.13
+        ],
+        "yaw": 18.0
+      },
+      {
+        "item": "GEM SAPHIRE",
+        "position": [
+          1.33,
+          0.45,
+          -0.35
+        ],
+        "yaw": 35.0
+      },
+      {
+        "item": "KEY B",
+        "position": [
+          -1.33,
+          0.45,
+          0.75
+        ],
+        "yaw": 42.0,
+        "pitch": 90.0
+      }
+    ],
+    "spreadSpots": {
+      "gold": {
+        "position": [
+          4.18,
+          0.55,
+          0.48
+        ],
+        "yaw": 0.0
+      },
+      "key": {
+        "position": [
+          -4.04,
+          0.69,
+          0.12
+        ],
+        "yaw": 35.0,
+        "pitch": 90.0
+      },
+      "fruit": {
+        "position": [
+          4.2,
+          0.58,
+          -0.68
+        ],
+        "yaw": 0.0
+      },
+      "gem": {
+        "position": [
+          -0.14,
+          1.13,
+          4.28
+        ],
+        "yaw": 20.0
+      }
+    },
+    "metalSpots": {
+      "gold": {
+        "position": [
+          -1.9,
+          0.0,
+          -2.55
+        ],
+        "yaw": 18.0
+      },
+      "key": {
+        "position": [
+          2.25,
+          0.0,
+          1.35
+        ],
+        "yaw": -40.0,
+        "pitch": 90.0
+      }
+    }
+  }
+}

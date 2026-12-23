@@ -1,0 +1,657 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Il2Cpp;
+using Il2CppInterop.Runtime.Attributes;
+using Il2CppTMPro;
+using UnityEngine;
+
+namespace BluePrinceRooms
+{
+    /// <summary>
+    /// Minimal IL2CPP MonoBehaviour trampoline. All state, helpers, and lambdas live in
+    /// <see cref="RoomRuntimeController"/> so Il2CppInterop never injects managed-parameter
+    /// or compiler-generated local-function methods into the IL2CPP domain.
+    /// </summary>
+    internal sealed class RoomRuntime : MonoBehaviour
+    {
+        public RoomRuntime(IntPtr ptr) : base(ptr) { }
+
+        private void OnGUI() => RoomRuntimeController.Instance.OnGUI();
+        private void Update() => RoomRuntimeController.Instance.Update();
+        private void LateUpdate() => RoomRuntimeController.Instance.LateUpdate();
+    }
+
+    /// <summary>
+    /// Plain managed controller executing custom room lifecycle events (place, enter, firstEnter,
+    /// leave, nextDay, click), native hand cursor updates, native TEXT POP UP messages,
+    /// cloned door/light-layer sync, and Upgrade Disk UI ticks.
+    /// </summary>
+    internal sealed class RoomRuntimeController
+    {
+        internal static readonly RoomRuntimeController Instance = new RoomRuntimeController();
+
+        private const int CursorDefaultFps = 2;
+        private const int CursorHand = 3;
+        private const int CursorEye = 20;
+
+        private Transform _inside;
+        private int _lastRoomId;
+        private int _lastInstantiatedCount = -1;
+        private float _nextSlow;
+        private IntPtr _gridPtr;
+        private bool _stateSynced;
+        private bool _hoveringCustomInteractive;
+        private int _appliedHoverCursor;
+        private static PlayMakerFSM _globalManagerFsm;
+        private static GameObject _nativeTextPopup;
+        private readonly HashSet<int> _placed = new HashSet<int>();
+        private readonly HashSet<int> _entered = new HashSet<int>();
+        private readonly HashSet<int> _grouped = new HashSet<int>();
+        private readonly HashSet<int> _doorsSynced = new HashSet<int>();
+        private readonly HashSet<(int, EffectSpec)> _onceExecuted = new HashSet<(int, EffectSpec)>();
+
+        internal bool WasEntered(Transform roomTf)
+        {
+            if (roomTf == null) return false;
+            var r = roomTf.GetComponent<Il2Cpp.Room>();
+            return r != null && _entered.Contains(r.GetInstanceID());
+        }
+
+        internal List<int> CaptureOnceExecutedIndices(CustomRoom custom, Transform roomTf)
+        {
+            var indices = new List<int>();
+            if (custom == null || roomTf == null) return indices;
+            var effects = custom.ActiveEffects;
+            if (effects == null || effects.Count == 0) return indices;
+            int instId = roomTf.GetInstanceID();
+            for (int i = 0; i < effects.Count; i++)
+            {
+                if (effects[i] != null && effects[i].Once && _onceExecuted.Contains((instId, effects[i])))
+                    indices.Add(i);
+            }
+            return indices;
+        }
+
+        internal void MarkQuickLoadedRoom(CustomRoom custom, Transform roomTf, bool alreadyEntered, List<int> onceExecutedIndices = null)
+        {
+            if (custom == null || roomTf == null) return;
+            var r = roomTf.GetComponent<Il2Cpp.Room>();
+            if (r == null) return;
+            int roomId = r.GetInstanceID();
+
+            _placed.Add(roomId);
+            if (alreadyEntered) _entered.Add(roomId);
+            RoomLootSpawner.MarkAlreadyHandled(roomTf);
+
+            if (onceExecutedIndices != null && onceExecutedIndices.Count > 0)
+            {
+                var effects = custom.ActiveEffects;
+                int tfId = roomTf.GetInstanceID();
+                if (effects != null)
+                {
+                    for (int i = 0; i < onceExecutedIndices.Count; i++)
+                    {
+                        int idx = onceExecutedIndices[i];
+                        if (idx >= 0 && idx < effects.Count && effects[idx] != null)
+                            _onceExecuted.Add((tfId, effects[idx]));
+                    }
+                }
+            }
+
+            if (DoorBuilder.Sync(roomTf)) _doorsSynced.Add(roomId);
+            if (LightGroupHelper.Apply(roomTf)) _grouped.Add(roomId);
+
+            AttachBehaviors(custom, roomTf);
+            // Note: do NOT call ApplyColorAndCategoryOnPlace() here — QuickSave's SystemStateManager
+            // already restored /Global Manager category counters and /__SYSTEM/Spread Engine lists.
+
+            var gm = GridManager.Instance;
+            if (gm != null && gm.InstantiatedRoomList != null && !gm.InstantiatedRoomList.Contains(r))
+                gm.InstantiatedRoomList.Add(r);
+        }
+
+        internal void SyncAfterQuickLoad()
+        {
+            var gm = GridManager.Instance;
+            if (gm == null) return;
+            var roomsList = gm.InstantiatedRoomList;
+            _lastInstantiatedCount = roomsList != null ? roomsList.Count : 0;
+            var current = gm.LastRoom;
+            _lastRoomId = current != null ? current.GetInstanceID() : 0;
+            _inside = (current != null && RoomRegistry.Of(current.transform) != null) ? current.transform : null;
+        }
+
+        private static string _toastText;
+        private static float _toastUntil;
+        private static float _toastDuration = 4f;
+        private static GUIStyle _toastTextStyle;
+        private static GUIStyle _toastShadowStyle;
+
+        internal static void ShowHudMessage(string text, float durationSeconds)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+
+            // Prefer Blue Prince's native /UI OVERLAY CAM/TEXT POP UP so font, placement, and timing match vanilla 100%.
+            if (TryShowNativeTextPopup(text))
+            {
+                _toastText = null;
+                return;
+            }
+
+            _toastText = text;
+            _toastDuration = Mathf.Max(0.5f, durationSeconds);
+            _toastUntil = Time.unscaledTime + _toastDuration;
+        }
+
+        private static PlayMakerFSM GetGlobalManagerFsm()
+        {
+            if (_globalManagerFsm != null) return _globalManagerFsm;
+            var gmGo = GameObject.Find("/Global Manager") ?? GameBridge.FindSceneObject("Global Manager");
+            if (gmGo != null) _globalManagerFsm = gmGo.GetComponent<PlayMakerFSM>();
+            return _globalManagerFsm;
+        }
+
+        private static bool TryShowNativeTextPopup(string text)
+        {
+            try
+            {
+                if (_nativeTextPopup == null)
+                {
+                    var gmFsm = GetGlobalManagerFsm();
+                    _nativeTextPopup = gmFsm?.FsmVariables.FindFsmGameObject("TEXT POP UP")?.Value;
+                }
+                if (_nativeTextPopup == null)
+                    _nativeTextPopup = GameObject.Find("/UI OVERLAY CAM/TEXT POP UP");
+                if (_nativeTextPopup == null)
+                {
+                    var t = GameBridge.Find<Transform>(x => x.name == "TEXT POP UP" && x.parent != null && x.parent.name == "UI OVERLAY CAM");
+                    if (t != null) _nativeTextPopup = t.gameObject;
+                }
+                if (_nativeTextPopup == null) return false;
+
+                var fsm = _nativeTextPopup.GetComponent<PlayMakerFSM>();
+                if (fsm == null) return false;
+
+                if (!_nativeTextPopup.activeSelf) _nativeTextPopup.SetActive(true);
+
+                var strVar = fsm.FsmVariables.FindFsmString("string");
+                if (strVar != null) strVar.Value = text;
+
+                var tmp = _nativeTextPopup.GetComponent<TextMeshPro>();
+                if (tmp != null) tmp.text = text;
+
+                fsm.SendEvent("activate");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Core.Log.Warning($"[RoomRuntime] Native TEXT POP UP failed, falling back to overlay: {ex.Message}");
+                return false;
+            }
+        }
+
+        internal void OnGUI()
+        {
+            // Minimal fallback only when /UI OVERLAY CAM/TEXT POP UP is unavailable
+            if (string.IsNullOrEmpty(_toastText) || Time.unscaledTime >= _toastUntil) return;
+            float remaining = _toastUntil - Time.unscaledTime;
+            float alpha = remaining < 0.6f ? Mathf.Clamp01(remaining / 0.6f) : 1f;
+
+            if (_toastTextStyle == null)
+            {
+                _toastTextStyle = new GUIStyle(GUI.skin.label)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    fontSize = 24,
+                    fontStyle = FontStyle.Normal,
+                    wordWrap = true
+                };
+                _toastShadowStyle = new GUIStyle(_toastTextStyle);
+            }
+
+            float w = Mathf.Min(Screen.width * 0.7f, 760f);
+            float h = 60f;
+            var rect = new Rect((Screen.width - w) * 0.5f, Screen.height * 0.78f, w, h);
+            var shadowRect = new Rect(rect.x + 1.5f, rect.y + 1.5f, rect.width, rect.height);
+            _toastShadowStyle.normal.textColor = new Color(0f, 0f, 0f, 0.75f * alpha);
+            GUI.Label(shadowRect, _toastText, _toastShadowStyle);
+            _toastTextStyle.normal.textColor = new Color(0.96f, 0.96f, 0.96f, alpha);
+            GUI.Label(rect, _toastText, _toastTextStyle);
+        }
+
+        internal void Update()
+        {
+            try { Tick(); }
+            catch (Exception ex) { Core.Log.Error($"[RoomRuntime] Tick failed: {ex}"); }
+            RoomLogicApi.RaiseUpdate();
+        }
+
+        internal void LateUpdate()
+        {
+            try { UpgradeTerminal.Tick(); }
+            catch (Exception ex) { Core.Log.Error($"[UpgradeTerminal] Tick failed: {ex}"); }
+        }
+
+        private void Tick()
+        {
+            var gm = GridManager.Instance;
+            if (gm == null)
+            {
+                ClearCustomHoverCursor();
+                _placed.Clear();
+                _entered.Clear();
+                _grouped.Clear();
+                _doorsSynced.Clear();
+                _onceExecuted.Clear();
+                _inside = null;
+                _lastRoomId = 0;
+                _lastInstantiatedCount = -1;
+                _gridPtr = IntPtr.Zero;
+                _stateSynced = false;
+                _globalManagerFsm = null;
+                _nativeTextPopup = null;
+                RoomLootSpawner.Reset();
+                RoomRegistry.ResetDailySeeding();
+                RoomLogicApi.ResetStagedUnlocks();
+                UpgradeSystem.ResetDirtyFlags();
+                UpgradeTerminal.ResetForNewScene();
+                return;
+            }
+
+            if (gm.Pointer != _gridPtr)
+            {
+                ClearCustomHoverCursor();
+                _gridPtr = gm.Pointer;
+                _stateSynced = false;
+                _lastInstantiatedCount = -1;
+                _placed.Clear();
+                _entered.Clear();
+                _grouped.Clear();
+                _doorsSynced.Clear();
+                _onceExecuted.Clear();
+                _globalManagerFsm = null;
+                _nativeTextPopup = null;
+                RoomLootSpawner.Reset();
+                RoomRegistry.ResetDailySeeding();
+                RoomLogicApi.ResetStagedUnlocks();
+                UpgradeSystem.ResetDirtyFlags();
+                UpgradeTerminal.ResetForNewScene();
+            }
+
+            // Pause room-placement tracking, loot spawning, and enter/leave triggers while QuickLoad
+            // is restoring rooms so Phase 1-spawned custom rooms never race Phase 3 MarkQuickLoadedRoom.
+            if (BluePrinceFramework.Persistence.QuickSaveRuntimeGate.IsQuickLoadActive)
+                return;
+
+            if (!_stateSynced && GameBridge.SaveSlot() > 0)
+            {
+                _stateSynced = true;
+                UpgradeSystem.ReadSlotState();
+                RoomRegistry.RefreshDraftAvailability();
+            }
+
+            if (_inside != null) CheckInteractions(RoomRegistry.Of(_inside), _inside);
+            else if (_hoveringCustomInteractive) ClearCustomHoverCursor();
+
+            RoomLootSpawner.Tick();
+
+            var roomsList = gm.InstantiatedRoomList;
+            int curRoomCount = roomsList != null ? roomsList.Count : 0;
+            if (curRoomCount != _lastInstantiatedCount || Time.time >= _nextSlow)
+            {
+                _lastInstantiatedCount = curRoomCount;
+                _nextSlow = Time.time + 0.5f;
+
+                var rooms = roomsList;
+                int roomCount = curRoomCount;
+                UpgradeTerminal.FindDiskSystem(roomCount);
+
+                bool placedAny = false;
+                for (int i = 0; i < roomCount; i++)
+                {
+                    var r = rooms[i];
+                    var custom = r != null ? RoomRegistry.Of(r.transform) : null;
+                    if (custom == null) continue;
+
+                    int roomId = r.GetInstanceID();
+                    if (!_doorsSynced.Contains(roomId) && DoorBuilder.Sync(r.transform))
+                        _doorsSynced.Add(roomId);
+                    if (!_grouped.Contains(roomId) && LightGroupHelper.Apply(r.transform))
+                        _grouped.Add(roomId);
+
+                    if (_placed.Add(roomId))
+                    {
+                        UpgradeSystem.IncrementPlaced(custom);
+                        AttachBehaviors(custom, r.transform);
+                        ApplyColorAndCategoryOnPlace(custom, r.transform);
+                        FireTrigger(custom, r.transform, "place", false);
+                        RoomLootSpawner.Enqueue(custom, r.transform);
+                        placedAny = true;
+                    }
+                }
+                if (placedAny) RoomRegistry.RefreshDraftAvailability();
+            }
+
+            var current = gm.LastRoom;
+            int id = current != null ? current.GetInstanceID() : 0;
+            if (id == _lastRoomId) return;
+            _lastRoomId = id;
+
+            if (_inside != null)
+            {
+                ClearCustomHoverCursor();
+                var prev = RoomRegistry.Of(_inside);
+                if (prev != null) FireTrigger(prev, _inside, "leave", false);
+                _inside = null;
+            }
+
+            var now = current != null ? RoomRegistry.Of(current.transform) : null;
+            if (now == null) return;
+            _inside = current.transform;
+            bool first = _entered.Add(id);
+            if (first) ApplyColorAndCategoryOnFirstEnter(now);
+            FireTrigger(now, _inside, first ? "firstEnter" : null, first);
+        }
+
+        [HideFromIl2Cpp]
+        private static void ApplyColorAndCategoryOnPlace(CustomRoom room, Transform instance)
+        {
+            try
+            {
+                var upg = (room.Level > 0 && room.HasUpgrades) ? room.Package.Upgrades[room.Level - 1] : null;
+                var tags = room.Package.AllTags(upg);
+                var gmFsm = GetGlobalManagerFsm();
+
+                bool HasTag(string t) => tags.Exists(x => string.Equals(x, t, StringComparison.OrdinalIgnoreCase));
+
+                void BumpInt(PlayMakerFSM fsm, string varName)
+                {
+                    var v = fsm?.FsmVariables.FindFsmInt(varName);
+                    if (v != null) v.Value += 1;
+                }
+
+                void AddToSpreadList(string listName)
+                {
+                    var go = GameObject.Find($"/__SYSTEM/Spread Engine/{listName}");
+                    var al = go?.GetComponent<PlayMakerArrayListProxy>()?.arrayList;
+                    if (al == null || instance == null) return;
+                    for (int i = 0; i < al.Count; i++)
+                        if (al[i] != null && al[i].Pointer == instance.gameObject.Pointer) return;
+                    al.Add(instance.gameObject);
+                }
+
+                if (HasTag("Bedroom"))
+                {
+                    BumpInt(gmFsm, "Bedrooms");
+                    AddToSpreadList("BedRooms");
+                    var pers = GameBridge.Find<PlayMakerFSM>(f => f.gameObject.name.StartsWith("Global Pers") && f.FsmVariables.FindFsmInt("TotalBedrooms") != null);
+                    BumpInt(pers, "TotalBedrooms");
+                    var beds = gmFsm?.FsmVariables.FindFsmInt("Bedrooms");
+                    if (beds != null && beds.Value >= 5)
+                    {
+                        var lab = GameObject.Find("/__SYSTEM/LAB Experiments")?.GetComponent<PlayMakerFSM>();
+                        lab?.SendEvent("experiment check 6");
+                    }
+                }
+                if (HasTag("Green")) { BumpInt(gmFsm, "Green Rooms"); AddToSpreadList("GreenRooms"); }
+                if (HasTag("Hallway")) { BumpInt(gmFsm, "Hallways"); AddToSpreadList("HallRooms"); }
+                if (HasTag("Blue")) { BumpInt(gmFsm, "Blue Rooms"); }
+                if (HasTag("Gear")) { BumpInt(gmFsm, "Gear Rooms"); }
+                if (HasTag("DeadEnds")) { BumpInt(gmFsm, "DeadEnds"); }
+            }
+            catch (Exception ex)
+            {
+                Core.Log.Warning($"[RoomRuntime] Category/color place sync failed: {ex.Message}");
+            }
+        }
+
+        [HideFromIl2Cpp]
+        private static void ApplyColorAndCategoryOnFirstEnter(CustomRoom room)
+        {
+            try
+            {
+                var upg = (room.Level > 0 && room.HasUpgrades) ? room.Package.Upgrades[room.Level - 1] : null;
+                var tags = room.Package.AllTags(upg);
+                if (!tags.Exists(x => string.Equals(x, "Bedroom", StringComparison.OrdinalIgnoreCase))) return;
+
+                // Vanilla Sleeping Mask synergy: +5 Steps on first entry to any Bedroom (Purple room)
+                var pickedGo = GameObject.Find("/__SYSTEM/Inventory/Inventory (PickedUp)");
+                var picked = pickedGo?.GetComponent<PlayMakerArrayListProxy>()?.arrayList;
+                if (picked == null) return;
+                for (int i = 0; i < picked.Count; i++)
+                {
+                    var entry = picked[i];
+                    if (entry == null) continue;
+                    var go = entry.TryCast<GameObject>();
+                    string nm = go != null ? go.name : entry.ToString();
+                    if (nm.IndexOf("Sleeping Mask", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        GameBridge.Give("Steps", 5, sound: true);
+                        Core.DebugInfo($"[RoomRuntime] Sleeping Mask triggered +5 Steps in Bedroom '{room.Package.Name}'.");
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Core.Log.Warning($"[RoomRuntime] Bedroom Sleeping Mask check failed: {ex.Message}");
+            }
+        }
+
+        [HideFromIl2Cpp]
+        private void AttachBehaviors(CustomRoom room, Transform instance)
+        {
+            var parts = room.Package.Model?.Parts;
+            if (parts == null) return;
+            foreach (var p in parts)
+            {
+                if (string.IsNullOrEmpty(p.Behavior)) continue;
+                var partName = ObjModelLoader.CustomPrefix + Path.GetFileNameWithoutExtension(p.Obj);
+                var partT = GameBridge.FindDeep(instance, partName);
+                if (partT == null) continue;
+                RoomLogicApi.AttachBehavior(p.Behavior, new PartContext
+                {
+                    Room = room,
+                    Instance = instance,
+                    Part = partT,
+                    Collider = GameBridge.FindDeep(instance, partName + " Collider"),
+                    Spec = p,
+                    Args = p.Args
+                });
+            }
+        }
+
+        [HideFromIl2Cpp]
+        private static int ResolveEffectCursor(EffectSpec e)
+        {
+            if (e == null) return CursorHand;
+            string cursor = e.Cursor;
+            if (string.IsNullOrEmpty(cursor) && e.Args != null)
+                e.Args.TryGetValue("cursor", out cursor);
+            if (!string.IsNullOrEmpty(cursor))
+            {
+                if (string.Equals(cursor, "eye", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(cursor, "inspect", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(cursor, "20", StringComparison.Ordinal))
+                    return CursorEye;
+                if (int.TryParse(cursor, out int parsed) && parsed > 0)
+                    return parsed;
+            }
+            return CursorHand;
+        }
+
+        [HideFromIl2Cpp]
+        private void ClearCustomHoverCursor()
+        {
+            if (!_hoveringCustomInteractive) return;
+            _hoveringCustomInteractive = false;
+            int prev = _appliedHoverCursor;
+            _appliedHoverCursor = 0;
+            var newCursor = GetGlobalManagerFsm()?.FsmVariables.FindFsmInt("NewCursor");
+            if (newCursor != null && (newCursor.Value == prev || newCursor.Value == CursorHand || newCursor.Value == CursorEye))
+                newCursor.Value = CursorDefaultFps;
+        }
+
+        [HideFromIl2Cpp]
+        private bool IsClickEffectAvailable(EffectSpec e, CustomRoom room, Transform instance)
+        {
+            if (!string.Equals(e.On, "click", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(e.Object))
+                return false;
+            if (e.Once && instance != null && _onceExecuted.Contains((instance.GetInstanceID(), e)))
+                return false;
+            if (e.HasAny != null && !e.HasAny.Exists(r => GameBridge.Count(r) > 0))
+                return false;
+            if (e.If != null && !RoomLogicApi.EvaluateConditions(e.If, new RoomContext { Room = room, Instance = instance, Args = e.Args }))
+                return false;
+            return true;
+        }
+
+        [HideFromIl2Cpp]
+        private void CheckInteractions(CustomRoom room, Transform instance)
+        {
+            if (room == null)
+            {
+                ClearCustomHoverCursor();
+                return;
+            }
+
+            var effects = room.ActiveEffects;
+            if (effects == null || effects.Count == 0)
+            {
+                ClearCustomHoverCursor();
+                return;
+            }
+
+            // Do not hijack cursor or click handling while in menus, drafting, map, or cutscenes (NewCursor 0 or 1).
+            var newCursor = GetGlobalManagerFsm()?.FsmVariables.FindFsmInt("NewCursor");
+            if (newCursor != null && newCursor.Value != CursorDefaultFps && newCursor.Value != CursorHand &&
+                newCursor.Value != CursorEye && newCursor.Value != _appliedHoverCursor)
+            {
+                _hoveringCustomInteractive = false;
+                _appliedHoverCursor = 0;
+                return;
+            }
+
+            var cam = Camera.main;
+            List<EffectSpec> matched = null;
+            if (cam != null && Physics.Raycast(cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f)), out var hit, 3.0f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+            {
+                foreach (var e in effects)
+                {
+                    if (!IsClickEffectAvailable(e, room, instance)) continue;
+                    for (var t = hit.transform; t != null && t != instance.parent; t = t.parent)
+                    {
+                        if (t.name == e.Object || t.name == ObjModelLoader.CustomPrefix + e.Object || t.name == ObjModelLoader.CustomPrefix + e.Object + " Collider")
+                        {
+                            matched ??= new List<EffectSpec>(2);
+                            matched.Add(e);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (matched != null && matched.Count > 0)
+            {
+                int targetCursor = ResolveEffectCursor(matched[0]);
+                _hoveringCustomInteractive = true;
+                _appliedHoverCursor = targetCursor;
+                if (newCursor != null && newCursor.Value != targetCursor)
+                    newCursor.Value = targetCursor;
+
+                if (Input.GetMouseButtonDown(0))
+                {
+                    foreach (var e in matched)
+                        ExecuteEffect(e, room, instance);
+
+                    // If every matched effect was consumed (e.g., once: true), immediately release hand cursor
+                    bool anyLeft = false;
+                    foreach (var e in matched)
+                        if (IsClickEffectAvailable(e, room, instance)) { anyLeft = true; break; }
+                    if (!anyLeft) ClearCustomHoverCursor();
+                }
+            }
+            else if (_hoveringCustomInteractive)
+            {
+                ClearCustomHoverCursor();
+            }
+        }
+
+        [HideFromIl2Cpp]
+        internal void FireTrigger(CustomRoom room, Transform instance, string trigger, bool firstEnter)
+        {
+            bool entering = trigger == null || trigger == "firstEnter";
+            var effects = room.ActiveEffects;
+            if (effects != null)
+            {
+                foreach (var e in effects)
+                {
+                    if (e.On == trigger || (entering && e.On == "enter"))
+                        ExecuteEffect(e, room, instance);
+                }
+            }
+
+            var ctx = new RoomContext { Room = room, Instance = instance };
+            if (entering) RoomLogicApi.RaiseEntered(ctx, firstEnter);
+            else if (trigger == "leave") RoomLogicApi.RaiseLeft(ctx);
+            else if (trigger == "place") RoomLogicApi.RaisePlaced(ctx);
+        }
+
+        [HideFromIl2Cpp]
+        private void ExecuteEffect(EffectSpec e, CustomRoom room, Transform instance)
+        {
+            if (e.Once && instance != null && _onceExecuted.Contains((instance.GetInstanceID(), e))) return;
+            if (e.HasAny != null && !e.HasAny.Exists(r => GameBridge.Count(r) > 0)) return;
+            if (e.If != null && !RoomLogicApi.EvaluateConditions(e.If, new RoomContext { Room = room, Instance = instance, Args = e.Args })) return;
+            if (e.Pay != null && !GameBridge.Pay(e.Pay)) return;
+            if (e.Once && instance != null) _onceExecuted.Add((instance.GetInstanceID(), e));
+
+            if (!string.IsNullOrEmpty(e.Give))
+            {
+                GameBridge.Give(e.Give, e.Amount, sound: instance != null);
+                return;
+            }
+            if (e.Halve != null)
+            {
+                foreach (var r in e.Halve)
+                {
+                    int cur = GameBridge.Count(r);
+                    if (cur > 0) GameBridge.Give(r, -(cur - cur / 2), sound: instance != null);
+                }
+                return;
+            }
+            if (e.Empty != null)
+            {
+                foreach (var r in e.Empty)
+                {
+                    int cur = GameBridge.Count(r);
+                    if (cur > 0) GameBridge.Give(r, -cur, sound: instance != null);
+                }
+                return;
+            }
+            if (e.UnlockDoors && instance != null) { GameBridge.UnlockDoors(instance); return; }
+            if (!string.IsNullOrEmpty(e.Send) && instance != null) { GameBridge.SendTo(instance, e.To, e.Send); return; }
+
+            if (!string.IsNullOrEmpty(e.Spawn) || (e.SpawnOneOf != null && e.SpawnOneOf.Count > 0))
+            {
+                var rng = new System.Random();
+                var bag = e.SpawnOneOf != null ? new List<string>(e.SpawnOneOf) : null;
+                for (int i = 0; i < Math.Max(1, e.Amount); i++)
+                {
+                    if (bag != null && bag.Count == 0) bag.AddRange(e.SpawnOneOf);
+                    string what = e.Spawn;
+                    if (bag != null) { int k = rng.Next(bag.Count); what = bag[k]; bag.RemoveAt(k); }
+                    Vector3 worldPos = (instance != null && e.Position != null && e.Position.Length >= 3)
+                        ? instance.TransformPoint(new Vector3(e.Position[0] + 0.3f * i, e.Position[1], e.Position[2]))
+                        : (instance != null ? instance.TransformPoint(new Vector3(0.4f * i, 0.3f, 0f)) : GameBridge.NearPlayer(i));
+                    GameBridge.SpawnPickup(what, worldPos);
+                }
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(e.Run))
+                RoomLogicApi.RunEffect(e.Run, new RoomContext { Room = room, Instance = instance, Args = e.Args });
+        }
+    }
+}

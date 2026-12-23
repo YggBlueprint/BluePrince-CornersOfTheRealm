@@ -1,0 +1,77 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <RootNamespace>BluePrinceRooms</RootNamespace>
+    <AssemblyName>YggBp-Rooms</AssemblyName>
+    <LangVersion>latest</LangVersion>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <FileVersion>0.1.0.0</FileVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Blue Prince</GameDir>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=.</PathMap>
+    <DefineConstants>$(DefineConstants);RELEASE</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="MelonLoader">
+      <HintPath>$(GameDir)\MelonLoader\net6\MelonLoader.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(GameDir)\MelonLoader\net6\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2CppInterop.Runtime">
+      <HintPath>$(GameDir)\MelonLoader\net6\Il2CppInterop.Runtime.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2CppInterop.Common">
+      <HintPath>$(GameDir)\MelonLoader\net6\Il2CppInterop.Common.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="$(GameDir)\MelonLoader\Il2CppAssemblies\*.dll">
+      <Private>false</Private>
+    </Reference>
+    <ProjectReference Include="..\Framework\BluePrinceFramework.csproj">
+      <Private>false</Private>
+    </ProjectReference>
+    <Reference Include="YggBp-QuickSave" Condition="'$(QuickSaveDll)' != '' And Exists('$(QuickSaveDll)')">
+      <HintPath>$(QuickSaveDll)</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="YggBp-QuickSave" Condition="('$(QuickSaveDll)' == '' Or !Exists('$(QuickSaveDll)')) And Exists('..\..\QuickSave\bin\$(Configuration)\net6.0\YggBp-QuickSave.dll')">
+      <HintPath>..\..\QuickSave\bin\$(Configuration)\net6.0\YggBp-QuickSave.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="YggBp-QuickSave" Condition="('$(QuickSaveDll)' == '' Or !Exists('$(QuickSaveDll)')) And !Exists('..\..\QuickSave\bin\$(Configuration)\net6.0\YggBp-QuickSave.dll') And Exists('..\..\QuickSave\bin\Debug\net6.0\YggBp-QuickSave.dll')">
+      <HintPath>..\..\QuickSave\bin\Debug\net6.0\YggBp-QuickSave.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="YggBp-QuickSave" Condition="('$(QuickSaveDll)' == '' Or !Exists('$(QuickSaveDll)')) And !Exists('..\..\QuickSave\bin\$(Configuration)\net6.0\YggBp-QuickSave.dll') And !Exists('..\..\QuickSave\bin\Debug\net6.0\YggBp-QuickSave.dll') And Exists('..\..\QuickSave\bin\Release\net6.0\YggBp-QuickSave.dll')">
+      <HintPath>..\..\QuickSave\bin\Release\net6.0\YggBp-QuickSave.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <PropertyGroup Condition="('$(QuickSaveDll)' != '' And Exists('$(QuickSaveDll)')) Or Exists('..\..\QuickSave\bin\Debug\net6.0\YggBp-QuickSave.dll') Or Exists('..\..\QuickSave\bin\Release\net6.0\YggBp-QuickSave.dll')">
+    <DefineConstants>$(DefineConstants);HAS_QUICKSAVE</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="src\**\*.cs" />
+  </ItemGroup>
+
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent" Condition="'$(SkipDeploy)' != 'true' And Exists('$(GameDir)\Mods')">
+    <Exec Command="COPY /Y &quot;$(TargetPath)&quot; &quot;$(GameDir)\Mods\&quot;" />
+  </Target>
+</Project>

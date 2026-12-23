@@ -1,0 +1,1169 @@
+{
+  "format": 1,
+  "name": "Interrogation Room",
+  "prefix": "CotR ",
+  "headline": "<color=#C43A3A>Interrogation Room</color>",
+  "description": "Brought into the manor by Decetive Don Margle based on a redprint from the Reddington security bureau. Many of Fenn Aries' enemies - real and imagined - have been interrogated here.",
+  "rarity": 1,
+  "gemCost": 0,
+  "shape": "deadend",
+  "tags": [
+    "Red",
+    "DeadEnds"
+  ],
+  "initialAvailability": "locked",
+  "unlockCondition": {
+    "type": "foundFloorplan",
+    "id": "INTERROGATION ROOM"
+  },
+  "placement": {
+    "lists": [
+      "CENTER - Tier 2",
+      "CENTER - Tier 3",
+      "CORNER - RARE",
+      "FRONTBACK - RARE"
+    ],
+    "copies": 1
+  },
+  "model": {
+    "colors": {
+      "herringbone_floor": "#C8B4A0",
+      "bureau_rug": "#D4C6BE",
+      "wall_oxblood": "#CCB8B4",
+      "wainscot_slate": "#C2C8D2",
+      "acoustic_baffle": "#C0C2C8",
+      "wainscot_trim": "#2E323A",
+      "steel_structural": "#363B44",
+      "duct_galvanized": "#7A828C",
+      "duct_flange": "#4A505A",
+      "ceiling_plaster": "#383D46",
+      "desk_oak_top": "#CDBBA8",
+      "table_oak": "#7C5438",
+      "table_oak_dark": "#4E3422",
+      "cabinet_red": "#CCB8B4",
+      "cabinet_red_dark": "#5B1C1E",
+      "steel_dark": "#343840",
+      "steel_brushed": "#8A909A",
+      "tape_panel": "#D4D2CC",
+      "tape_magnetic": "#24242A",
+      "brass_lock": "#AD8B42",
+      "mirror_glass": "#D2D0CC",
+      "case_board_tex": "#D4CEBE",
+      "madness_notes_tex": "#D6CEBE",
+      "dossier_red": "#D0C4BC",
+      "parchment_note": "#CEC2AA",
+      "crumpled_paper": "#D2C6AA",
+      "red_yarn": "#DC4244",
+      "book_cover_lavender": "#9A7C92",
+      "binder_oxblood": "#6E2B2D",
+      "binder_ochre": "#9A8458",
+      "lamp_glow": "#FCD894",
+      "red_tally_glow": "#E0463C"
+    },
+    "surfaces": {
+      "wainscot_trim": "wood",
+      "table_oak": "wood",
+      "table_oak_dark": "wood"
+    },
+    "textures": {
+      "herringbone_floor": {
+        "image": "textures/herringbone_floor.png",
+        "metres": 1.85
+      },
+      "bureau_rug": {
+        "image": "textures/bureau_rug.png",
+        "metres": 1.0
+      },
+      "wall_oxblood": {
+        "image": "textures/wall_oxblood_plaster.png",
+        "metres": 2.4
+      },
+      "wainscot_slate": {
+        "image": "textures/wall_dado_panel.png",
+        "metres": 1.4
+      },
+      "acoustic_baffle": {
+        "image": "textures/acoustic_baffle.png",
+        "metres": 0.9
+      },
+      "desk_oak_top": {
+        "image": "textures/desk_oak_worn.png",
+        "metres": 1.0
+      },
+      "cabinet_red": {
+        "image": "textures/cabinet_red_enamel.png",
+        "metres": 1.2
+      },
+      "mirror_glass": {
+        "image": "textures/two_way_mirror.png",
+        "metres": 1.0
+      },
+      "case_board_tex": {
+        "image": "textures/case_board.png",
+        "metres": 1.0
+      },
+      "madness_notes_tex": {
+        "image": "textures/madness_notes.png",
+        "metres": 1.0
+      },
+      "dossier_red": {
+        "image": "textures/dossier_seal.png",
+        "metres": 1.0
+      },
+      "tape_panel": {
+        "image": "textures/tape_deck_panel.png",
+        "metres": 1.0
+      }
+    },
+    "glow": [
+      "lamp_glow",
+      "red_tally_glow"
+    ],
+    "lines": {
+      "angle": 32,
+      "width": 0.0055,
+      "outline": 0.011
+    },
+    "parts": [
+      {
+        "obj": "models/floor.obj"
+      },
+      {
+        "obj": "models/walls.obj"
+      },
+      {
+        "obj": "models/case_board.obj"
+      },
+      {
+        "obj": "models/ceiling.obj",
+        "ceiling": true
+      },
+      {
+        "obj": "models/two_way_mirror.obj"
+      },
+      {
+        "obj": "models/evidence_rack.obj"
+      },
+      {
+        "obj": "models/bureau_cabinets.obj"
+      },
+      {
+        "obj": "models/hanging_lamp.obj",
+        "lines": false
+      },
+      {
+        "obj": "models/interrogation_table.obj"
+      },
+      {
+        "obj": "models/chairs_and_tape.obj",
+        "lines": false
+      },
+      {
+        "obj": "models/red_filing_cabinet.obj"
+      },
+      {
+        "obj": "models/red_cabinet_drawer.obj"
+      },
+      {
+        "obj": "models/red_cabinet_lock.obj"
+      },
+      {
+        "obj": "models/hidden_desk_drawer.obj"
+      },
+      {
+        "obj": "models/madness_web.obj",
+        "lines": false
+      },
+      {
+        "obj": "models/madness_notes_pad.obj"
+      },
+      {
+        "obj": "models/a_new_clue_book.obj",
+        "lines": false
+      },
+      {
+        "obj": "models/madness_clutter.obj",
+        "lines": false
+      }
+    ],
+    "vanillaProps": [
+      {
+        "room": "Room 46",
+        "mesh": "Study Chair B",
+        "position": [
+          -0.46,
+          0.0,
+          1.2
+        ],
+        "yaw": 164.0,
+        "scale": 0.72,
+        "collider": true
+      },
+      {
+        "room": "Room 46",
+        "mesh": "Wood Chair",
+        "position": [
+          -0.06,
+          0.0,
+          -0.81
+        ],
+        "yaw": -26.0,
+        "scale": 0.82,
+        "collider": true
+      },
+      {
+        "room": "Storeroom",
+        "mesh": "Simple Chair",
+        "position": [
+          -2.78,
+          0.0,
+          0.92
+        ],
+        "yaw": 112.0,
+        "scale": 0.75,
+        "collider": true
+      },
+      {
+        "room": "Attic",
+        "mesh": "Drafting Stool",
+        "position": [
+          -2.82,
+          0.663,
+          -1.78
+        ],
+        "yaw": 28.0,
+        "scale": 0.78,
+        "collider": true
+      },
+      {
+        "room": "Servant's Quarters",
+        "mesh": "Radiator",
+        "position": [
+          3.92,
+          0.0,
+          -1.26
+        ],
+        "yaw": -90.0,
+        "scale": 0.72,
+        "collider": false
+      },
+      {
+        "room": "Servant's Quarters",
+        "mesh": "Radiator",
+        "position": [
+          3.92,
+          0.0,
+          -0.64
+        ],
+        "yaw": -90.0,
+        "scale": 0.72,
+        "collider": false
+      },
+      {
+        "room": "Boiler Room",
+        "mesh": "Hanging Light",
+        "position": [
+          -0.3,
+          2.58,
+          0.15
+        ],
+        "yaw": 0.0,
+        "scale": 1.35,
+        "collider": false
+      },
+      {
+        "room": "Archives",
+        "mesh": "Stack of Files A",
+        "position": [
+          -2.42,
+          1.572,
+          3.34
+        ],
+        "yaw": -18.0,
+        "scale": 1.0,
+        "collider": false
+      },
+      {
+        "room": "Gallery",
+        "mesh": "Museum Box",
+        "position": [
+          -2.7,
+          1.568,
+          3.44
+        ],
+        "yaw": 14.0,
+        "scale": 0.85,
+        "collider": false
+      },
+      {
+        "room": "Archives",
+        "mesh": "Stack of Files A",
+        "position": [
+          -3.4,
+          1.895,
+          3.42
+        ],
+        "yaw": 12.0,
+        "scale": 1.05,
+        "collider": false
+      },
+      {
+        "room": "Room 46",
+        "mesh": "Book A",
+        "position": [
+          -3.58,
+          1.21,
+          2.52
+        ],
+        "yaw": 26.0,
+        "scale": 1.3,
+        "collider": false
+      },
+      {
+        "room": "Bomb Shelter",
+        "mesh": "Envelope Blank",
+        "position": [
+          -0.84,
+          0.792,
+          0.07
+        ],
+        "yaw": 18.0,
+        "scale": 0.9,
+        "collider": true
+      },
+      {
+        "room": "Room 46",
+        "mesh": "Desk mat",
+        "position": [
+          -0.4,
+          0.784,
+          0.21
+        ],
+        "yaw": 180.0,
+        "scale": 0.92,
+        "collider": false
+      },
+      {
+        "room": "Room 46",
+        "mesh": "QuillPen",
+        "position": [
+          0.42,
+          0.782,
+          0.07
+        ],
+        "yaw": 36.0,
+        "scale": 0.72,
+        "collider": false
+      },
+      {
+        "room": "Greenhouse",
+        "mesh": "Pencup",
+        "position": [
+          0.5,
+          0.782,
+          0.59
+        ],
+        "yaw": -28.0,
+        "scale": 0.62,
+        "collider": false
+      },
+      {
+        "room": "Billiard Room",
+        "mesh": "Coffe Cup",
+        "position": [
+          0.42,
+          0.782,
+          -0.19
+        ],
+        "yaw": -42.0,
+        "scale": 0.54,
+        "collider": false
+      },
+      {
+        "room": "Billiard Room",
+        "mesh": "Coffe Cup",
+        "position": [
+          -3.48,
+          0.822,
+          -1.7
+        ],
+        "yaw": 62.0,
+        "scale": 0.54,
+        "collider": false
+      },
+      {
+        "room": "Billiard Room",
+        "mesh": "Coffe Cup",
+        "position": [
+          -3.46,
+          0.822,
+          -1.24
+        ],
+        "yaw": 148.0,
+        "scale": 0.54,
+        "collider": false
+      },
+      {
+        "room": "Billiard Room",
+        "mesh": "Coffe Cup",
+        "position": [
+          -3.24,
+          1.882,
+          3.24
+        ],
+        "yaw": -15.0,
+        "scale": 0.54,
+        "collider": false
+      },
+      {
+        "room": "Mail Room",
+        "mesh": "Envelope Package B",
+        "position": [
+          -3.58,
+          0.242,
+          -1.1
+        ],
+        "yaw": 12.0,
+        "scale": 0.84,
+        "collider": false
+      },
+      {
+        "room": "Security",
+        "mesh": "Taper Black_LQ",
+        "position": [
+          -0.38,
+          1.12,
+          0.345
+        ],
+        "yaw": 0.0,
+        "scale": 0.6,
+        "collider": false
+      },
+      {
+        "room": "Security",
+        "mesh": "Taper White_LQ",
+        "position": [
+          -0.12,
+          1.12,
+          0.345
+        ],
+        "yaw": 0.0,
+        "scale": 0.6,
+        "collider": false
+      },
+      {
+        "room": "Billiard Room",
+        "mesh": "Coffee Machine",
+        "position": [
+          -3.64,
+          1.1079999999999999,
+          -2.02
+        ],
+        "yaw": 84.0,
+        "scale": 0.72,
+        "collider": false
+      },
+      {
+        "room": "Billiard Room",
+        "mesh": "Coffee Pot",
+        "position": [
+          -3.54,
+          0.9855999999999999,
+          -1.46
+        ],
+        "yaw": 120.0,
+        "scale": 0.72,
+        "collider": false
+      },
+      {
+        "room": "Security",
+        "mesh": "Phone",
+        "position": [
+          -3.56,
+          0.9349999999999999,
+          -0.96
+        ],
+        "yaw": 102.0,
+        "scale": 0.85,
+        "collider": false
+      },
+      {
+        "room": "Bunk Room",
+        "mesh": "Desk Lamp 2",
+        "position": [
+          -3.64,
+          0.82,
+          -0.56
+        ],
+        "yaw": 68.0,
+        "scale": 0.44,
+        "collider": false
+      },
+      {
+        "room": "Room 46",
+        "mesh": "Book Row B",
+        "position": [
+          -3.6,
+          0.3808,
+          -0.78
+        ],
+        "yaw": 90.0,
+        "scale": 0.88,
+        "collider": false
+      },
+      {
+        "room": "Room 46",
+        "mesh": "Vintage Clock",
+        "position": [
+          1.14,
+          2.48,
+          3.945
+        ],
+        "yaw": 180.0,
+        "scale": 1.15,
+        "collider": false
+      },
+      {
+        "room": "Weight Room",
+        "mesh": "Crates_B",
+        "position": [
+          1.28,
+          0.0,
+          3.48
+        ],
+        "yaw": -12.0,
+        "scale": 0.92,
+        "collider": true
+      },
+      {
+        "room": "Spare room",
+        "mesh": "Cardboard Boxes_B",
+        "position": [
+          3.34,
+          0.0,
+          2.55
+        ],
+        "yaw": -28.0,
+        "scale": 0.78,
+        "collider": true
+      },
+      {
+        "room": "Storeroom",
+        "mesh": "Cardboard Box C",
+        "position": [
+          2.32,
+          0.136,
+          3.56
+        ],
+        "yaw": 8.0,
+        "scale": 1.25,
+        "collider": false
+      },
+      {
+        "room": "Gallery",
+        "mesh": "Museum Box",
+        "position": [
+          3.14,
+          0.134,
+          3.56
+        ],
+        "yaw": 84.0,
+        "scale": 1.15,
+        "collider": false
+      },
+      {
+        "room": "Archives",
+        "mesh": "Stack of Files A",
+        "position": [
+          3.14,
+          0.336,
+          3.56
+        ],
+        "yaw": 12.0,
+        "scale": 1.0,
+        "collider": false
+      },
+      {
+        "room": "Storeroom",
+        "mesh": "Cardboard Box C",
+        "position": [
+          2.22,
+          0.777,
+          3.56
+        ],
+        "yaw": -6.0,
+        "scale": 1.1,
+        "collider": false
+      },
+      {
+        "room": "Nook",
+        "mesh": "NEW Book Pile B.001",
+        "position": [
+          2.58,
+          0.825,
+          3.55
+        ],
+        "yaw": 16.0,
+        "scale": 1.22,
+        "collider": false
+      },
+      {
+        "room": "Gallery",
+        "mesh": "Museum Box",
+        "position": [
+          2.98,
+          0.775,
+          3.56
+        ],
+        "yaw": 92.0,
+        "scale": 1.05,
+        "collider": false
+      },
+      {
+        "room": "Archives",
+        "mesh": "Stack of Files A",
+        "position": [
+          3.36,
+          0.793,
+          3.56
+        ],
+        "yaw": -14.0,
+        "scale": 0.95,
+        "collider": false
+      },
+      {
+        "room": "Archives",
+        "mesh": "Binder",
+        "position": [
+          2.18,
+          1.42,
+          3.56
+        ],
+        "yaw": -6.0,
+        "scale": 0.24,
+        "collider": false
+      },
+      {
+        "room": "Archives",
+        "mesh": "Stack of Files A",
+        "position": [
+          2.18,
+          1.467,
+          3.56
+        ],
+        "yaw": 12.0,
+        "scale": 0.95,
+        "collider": false
+      },
+      {
+        "room": "Spare room",
+        "mesh": "Book Pile D",
+        "position": [
+          2.54,
+          1.451,
+          3.55
+        ],
+        "yaw": 14.0,
+        "scale": 1.18,
+        "collider": false
+      },
+      {
+        "room": "Nook",
+        "mesh": "NEW Book Pile B.001",
+        "position": [
+          2.54,
+          1.519,
+          3.55
+        ],
+        "yaw": -18.0,
+        "scale": 1.1,
+        "collider": false
+      },
+      {
+        "room": "Archives",
+        "mesh": "Binder",
+        "position": [
+          3.0,
+          1.42,
+          3.56
+        ],
+        "yaw": 10.0,
+        "scale": 0.24,
+        "collider": false
+      },
+      {
+        "room": "Archives",
+        "mesh": "Stack of Files A",
+        "position": [
+          3.0,
+          1.467,
+          3.56
+        ],
+        "yaw": -8.0,
+        "scale": 0.95,
+        "collider": false
+      },
+      {
+        "room": "Nook",
+        "mesh": "Book Pile A",
+        "position": [
+          3.38,
+          1.464,
+          3.54
+        ],
+        "yaw": -22.0,
+        "scale": 1.45,
+        "collider": false
+      },
+      {
+        "room": "Spare room",
+        "mesh": "Book Pile D",
+        "position": [
+          2.32,
+          2.093,
+          3.55
+        ],
+        "yaw": 14.0,
+        "scale": 1.25,
+        "collider": false
+      },
+      {
+        "room": "Nook",
+        "mesh": "NEW Book Pile B.001",
+        "position": [
+          2.32,
+          2.164,
+          3.55
+        ],
+        "yaw": -18.0,
+        "scale": 1.15,
+        "collider": false
+      },
+      {
+        "room": "Storeroom",
+        "mesh": "Cardboard Box C",
+        "position": [
+          3.14,
+          2.057,
+          3.56
+        ],
+        "yaw": 6.0,
+        "scale": 1.15,
+        "collider": false
+      },
+      {
+        "room": "Storeroom",
+        "mesh": "Cardboard Box C",
+        "position": [
+          2.34,
+          2.676,
+          3.56
+        ],
+        "yaw": -8.0,
+        "scale": 1.25,
+        "collider": false
+      },
+      {
+        "room": "Gallery",
+        "mesh": "Museum Box",
+        "position": [
+          3.14,
+          2.674,
+          3.56
+        ],
+        "yaw": 96.0,
+        "scale": 1.2,
+        "collider": false
+      },
+      {
+        "room": "Archives",
+        "mesh": "Binder",
+        "position": [
+          3.14,
+          2.87,
+          3.56
+        ],
+        "yaw": 84.0,
+        "scale": 0.24,
+        "collider": false
+      }
+    ],
+    "paintings": [
+      {
+        "position": [
+          -4.005,
+          2.26,
+          -2.05
+        ],
+        "yaw": 90.0,
+        "scale": 2.0
+      },
+      {
+        "position": [
+          -4.005,
+          2.26,
+          -0.55
+        ],
+        "yaw": 90.0,
+        "scale": 2.0
+      }
+    ],
+    "lights": [
+      {
+        "position": [
+          -0.3,
+          2.54,
+          0.15
+        ],
+        "range": 9.8,
+        "intensity": 0.46,
+        "color": "#FFD292",
+        "spot": 90.0,
+        "aim": [
+          -0.3,
+          0.0,
+          0.15
+        ],
+        "shadows": true
+      },
+      {
+        "position": [
+          0.65,
+          3.15,
+          -0.35
+        ],
+        "range": 13.5,
+        "intensity": 0.44,
+        "color": "#BED4E8",
+        "spot": 0.0,
+        "shadows": false
+      },
+      {
+        "position": [
+          -3.18,
+          1.32,
+          -0.6
+        ],
+        "range": 5.5,
+        "intensity": 0.34,
+        "color": "#FFCC8A",
+        "spot": 0.0,
+        "shadows": false
+      },
+      {
+        "position": [
+          -0.2,
+          2.86,
+          3.25
+        ],
+        "range": 6.5,
+        "intensity": 0.14,
+        "color": "#F2C89E",
+        "spot": 115.0,
+        "aim": [
+          -0.2,
+          2.05,
+          4.02
+        ],
+        "shadows": false
+      },
+      {
+        "position": [
+          0.0,
+          -1.5,
+          0.0
+        ],
+        "range": 18.0,
+        "intensity": 1.08,
+        "color": "#C0D2E6",
+        "spot": 0.0,
+        "reach": "ceiling",
+        "shadows": false
+      }
+    ],
+    "pickupSpot": [
+      -0.72,
+      0.82,
+      0.31
+    ],
+    "shader": {
+      "_RampContrast": "8",
+      "_RampOffset": "0",
+      "_RampColor1": "#3A3E4E"
+    },
+    "card": {
+      "height": 12.2,
+      "fov": 56.0,
+      "hide": [
+        "ceiling"
+      ]
+    }
+  },
+  "effects": [
+    {
+      "on": "click",
+      "object": "hidden_desk_drawer",
+      "run": "expansion.interrogation_margle_journal",
+      "cursor": "eye",
+      "once": false,
+      "args": {}
+    },
+    {
+      "on": "click",
+      "object": "Vanilla Envelope Blank",
+      "run": "expansion.interrogation_summons_notice",
+      "cursor": "eye",
+      "once": false,
+      "args": {}
+    },
+    {
+      "on": "click",
+      "object": "a_new_clue_book",
+      "run": "expansion.interrogation_a_new_clue",
+      "cursor": "eye",
+      "once": false,
+      "args": {}
+    },
+    {
+      "on": "click",
+      "object": "madness_notes_pad",
+      "run": "expansion.interrogation_margle_madness",
+      "cursor": "eye",
+      "once": false,
+      "args": {}
+    }
+  ],
+  "audio": {
+    "ambienceClip": "soundproofhum",
+    "reverbPreset": "StoneCorridor",
+    "reverbMinDistance": 6.2,
+    "reverbMaxDistance": 6.2,
+    "spatialLoops": [
+      {
+        "name": "CotR_ReelTapeLoop",
+        "clip": "Magnetic Tape",
+        "position": [
+          -0.25,
+          1.05,
+          0.46
+        ],
+        "volume": 0.16,
+        "minDistance": 1.2,
+        "maxDistance": 7.0,
+        "mixerGroup": "Background Fx"
+      },
+      {
+        "name": "CotR_IronLampBuzz",
+        "clip": "neon buzz loop",
+        "position": [
+          -0.3,
+          2.5,
+          0.15
+        ],
+        "volume": 0.1,
+        "minDistance": 1.0,
+        "maxDistance": 6.0,
+        "mixerGroup": "Background Fx"
+      }
+    ]
+  },
+  "cards": {
+    "north": "cards/interrogation_room-north.png",
+    "east": "cards/interrogation_room-east.png",
+    "south": "cards/interrogation_room-south.png",
+    "west": "cards/interrogation_room-west.png"
+  },
+  "loot": {
+    "dropModifier": 0,
+    "minDrops": 0,
+    "maxDrops": 4,
+    "specialItems": [
+      {
+        "item": "MAGNIFYING GLASS",
+        "position": [
+          -0.9,
+          0.78,
+          -0.18
+        ],
+        "yaw": 132.0
+      },
+      {
+        "item": "KEYCARD",
+        "position": [
+          -3.38,
+          0.82,
+          -0.46
+        ],
+        "yaw": -72.0
+      },
+      {
+        "item": "CAR KEYS",
+        "position": [
+          -3.38,
+          0.82,
+          -0.78
+        ],
+        "yaw": 18.0
+      },
+      {
+        "item": "LOCK PICK KIT",
+        "position": [
+          -3.52,
+          1.2,
+          2.24
+        ],
+        "yaw": 22.0
+      },
+      {
+        "item": "BATTERY PACK",
+        "position": [
+          -3.48,
+          0.24,
+          -0.45
+        ],
+        "yaw": 14.0
+      },
+      {
+        "item": "BROKEN LEVER",
+        "position": [
+          -3.35,
+          0.82,
+          -2.32
+        ],
+        "yaw": 10.0,
+        "pitch": 0.0,
+        "roll": 90.0
+      },
+      {
+        "item": "TREASURE MAP",
+        "position": [
+          -0.59,
+          0.78,
+          -0.31
+        ],
+        "yaw": 4.0
+      }
+    ],
+    "basicItems": [
+      {
+        "item": "3 COINS",
+        "position": [
+          -3.35,
+          0.82,
+          -1.1
+        ],
+        "yaw": 14.0
+      },
+      {
+        "item": "5 COINS",
+        "position": [
+          -3.38,
+          1.2,
+          2.72
+        ],
+        "yaw": -22.0
+      },
+      {
+        "item": "KEY B",
+        "position": [
+          -0.22,
+          0.78,
+          -0.28
+        ],
+        "yaw": 38.0,
+        "pitch": 90.0
+      },
+      {
+        "item": "KEY C",
+        "position": [
+          -3.35,
+          0.82,
+          -1.58
+        ],
+        "yaw": -24.0,
+        "pitch": 90.0
+      },
+      {
+        "item": "GEM RUBY",
+        "position": [
+          -3.38,
+          0.82,
+          -1.92
+        ],
+        "yaw": 26.0
+      },
+      {
+        "item": "APPLE",
+        "position": [
+          0.24,
+          0.78,
+          -0.3
+        ],
+        "yaw": -12.0
+      },
+      {
+        "item": "TRUNK",
+        "position": [
+          2.55,
+          0.0,
+          1.3
+        ],
+        "yaw": -135.0
+      }
+    ],
+    "spreadSpots": {
+      "gold": {
+        "position": [
+          -0.22,
+          0.79,
+          -0.28
+        ],
+        "yaw": 0.0
+      },
+      "key": {
+        "position": [
+          -3.38,
+          0.83,
+          -0.78
+        ],
+        "yaw": 20.0,
+        "pitch": 90.0
+      },
+      "fruit": {
+        "position": [
+          0.24,
+          0.83,
+          -0.3
+        ],
+        "yaw": 0.0
+      },
+      "gem": {
+        "position": [
+          -3.52,
+          1.23,
+          2.24
+        ],
+        "yaw": 15.0
+      }
+    },
+    "metalSpots": {
+      "gold": {
+        "position": [
+          1.85,
+          0.0,
+          -2.15
+        ],
+        "yaw": 14.0
+      },
+      "key": {
+        "position": [
+          -1.95,
+          0.0,
+          1.95
+        ],
+        "yaw": -30.0,
+        "pitch": 90.0
+      }
+    }
+  }
+}

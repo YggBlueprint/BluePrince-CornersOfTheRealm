@@ -1,0 +1,366 @@
+{
+  "format": 1,
+  "name": "Sunken Aqueduct",
+  "prefix": "CotR ",
+  "headline": "<color=#5AA6C8>Sunken</color> Aqueduct",
+  "description": "An echoing vaulted stone canal beneath the Orindian keep feeding the estate's hidden cisterns. Cross the weathered stone bridge between iron-grated culverts, verdigris sluice valves, and mossy banks.",
+  "rarity": 2,
+  "gemCost": 0,
+  "shape": "straight",
+  "tags": [
+    "Black"
+  ],
+  "initialAvailability": "locked",
+  "unlockCondition": {
+    "type": "foundFloorplan",
+    "id": "ORINDIAN_CASTLE_ONLY"
+  },
+  "placement": {
+    "lists": [
+      "CORNER - RARE"
+    ],
+    "copies": 1
+  },
+  "model": {
+    "colors": {
+      "aqueduct_floor": "#D2D4D6",
+      "aqueduct_wall": "#CFD6DC",
+      "aqueduct_water": "#C8DCE2",
+      "aqueduct_ceiling": "#C6CED8",
+      "aqueduct_timber": "#C6B6A2",
+      "depth_gauge": "#D8D2C0",
+      "basalt_trim": "#515355",
+      "basalt_dark": "#38393B",
+      "iron_dark": "#313133",
+      "aged_brass": "#9E7E40",
+      "verdigris_bronze": "#50786A",
+      "canal_void": "#1A1C1D",
+      "flame_amber": "#FF9E38",
+      "flame_core": "#FFE69C"
+    },
+    "surfaces": {
+      "basalt_trim": "plain",
+      "basalt_dark": "plain",
+      "iron_dark": "plain",
+      "aged_brass": "plain",
+      "verdigris_bronze": "plain",
+      "canal_void": "plain"
+    },
+    "textures": {
+      "aqueduct_floor": {
+        "image": "textures/aqueduct_floor.png",
+        "metres": 2.4
+      },
+      "aqueduct_wall": {
+        "image": "textures/aqueduct_wall.png",
+        "metres": 2.3
+      },
+      "aqueduct_water": {
+        "image": "textures/aqueduct_water.png",
+        "metres": 2.6
+      },
+      "aqueduct_ceiling": {
+        "image": "textures/aqueduct_ceiling.png",
+        "metres": 2.8
+      },
+      "aqueduct_timber": {
+        "image": "textures/aqueduct_timber.png",
+        "metres": 1.6
+      },
+      "depth_gauge": {
+        "image": "textures/depth_gauge.png",
+        "metres": 0.9
+      }
+    },
+    "glow": [
+      "flame_amber",
+      "flame_core"
+    ],
+    "lines": {
+      "angle": 32,
+      "width": 0.006,
+      "outline": 0.011
+    },
+    "parts": [
+      {
+        "obj": "models/floor.obj"
+      },
+      {
+        "obj": "models/walls.obj"
+      },
+      {
+        "obj": "models/ceiling.obj",
+        "ceiling": true
+      },
+      {
+        "obj": "models/sluice_details.obj"
+      },
+      {
+        "obj": "models/chains_and_torches.obj",
+        "lines": false
+      }
+    ],
+    "vanillaProps": [
+      {
+        "room": "Storeroom",
+        "mesh": "Barrel Low Poly",
+        "position": [
+          -2.95,
+          0.0,
+          2.55
+        ],
+        "yaw": 22.0,
+        "scale": 1.0,
+        "color": "#644D3A"
+      },
+      {
+        "room": "Storeroom",
+        "mesh": "Barrel Low Poly",
+        "position": [
+          -2.28,
+          0.0,
+          3.05
+        ],
+        "yaw": -35.0,
+        "scale": 0.92,
+        "color": "#5C4736"
+      },
+      {
+        "room": "Storeroom",
+        "mesh": "Crates_B",
+        "position": [
+          -2.95,
+          0.0,
+          -2.85
+        ],
+        "yaw": 16.0,
+        "scale": 1.0,
+        "color": "#6E5640"
+      },
+      {
+        "room": "The Foundation",
+        "mesh": "Mine Lantern",
+        "position": [
+          -2.92,
+          0.76,
+          -2.82
+        ],
+        "yaw": 42.0,
+        "scale": 1.0,
+        "color": "#947848",
+        "collider": false
+      },
+      {
+        "room": "Root Cellar",
+        "mesh": "Pot A",
+        "position": [
+          -1.85,
+          0.0,
+          -2.25
+        ],
+        "yaw": -18.0,
+        "scale": 0.94,
+        "color": "#6C543E"
+      },
+      {
+        "room": "Boiler Room",
+        "mesh": "Valve C",
+        "position": [
+          2.68,
+          1.58,
+          2.15
+        ],
+        "yaw": 0.0,
+        "pitch": 90.0,
+        "scale": 1.75,
+        "color": "#9A4A3A",
+        "collider": false
+      },
+      {
+        "room": "Storeroom",
+        "mesh": "Small Wooden Stool Table",
+        "position": [
+          2.45,
+          0.0,
+          3.25
+        ],
+        "yaw": -18.0,
+        "scale": 1.0,
+        "color": "#644B38"
+      },
+      {
+        "room": "Library",
+        "mesh": "Open Book - Middle",
+        "position": [
+          2.45,
+          0.61,
+          3.25
+        ],
+        "yaw": 12.0,
+        "scale": 0.62,
+        "color": "#B8AE9A",
+        "collider": false
+      },
+      {
+        "room": "Tomb",
+        "mesh": "Crates_C",
+        "position": [
+          2.85,
+          0.0,
+          -2.25
+        ],
+        "yaw": 28.0,
+        "scale": 0.95,
+        "color": "#68503C"
+      },
+      {
+        "room": "Root Cellar",
+        "mesh": "Pot A",
+        "position": [
+          2.05,
+          0.0,
+          -3.2
+        ],
+        "yaw": 64.0,
+        "scale": 0.95,
+        "color": "#7E5E4A"
+      },
+      {
+        "room": "Chapel",
+        "mesh": "Vines A",
+        "position": [
+          -3.64,
+          2.25,
+          1.95
+        ],
+        "yaw": 90.0,
+        "scale": 0.78,
+        "color": "#3C5C44",
+        "collider": false
+      },
+      {
+        "room": "Chapel",
+        "mesh": "Vines G",
+        "position": [
+          -3.64,
+          2.4,
+          -1.95
+        ],
+        "yaw": 90.0,
+        "scale": 0.82,
+        "color": "#385640",
+        "collider": false
+      },
+      {
+        "room": "Tomb",
+        "mesh": "Wood Plank C",
+        "position": [
+          1.85,
+          0.03,
+          2.45
+        ],
+        "yaw": -32.0,
+        "pitch": 90.0,
+        "scale": 0.95,
+        "color": "#664E3A",
+        "collider": false
+      },
+      {
+        "room": "Boiler Room",
+        "mesh": "Hanging Light",
+        "position": [
+          0.0,
+          3.35,
+          0.0
+        ],
+        "yaw": 0.0,
+        "scale": 1.15,
+        "color": "#4A5260",
+        "collider": false
+      }
+    ],
+    "lights": [
+      {
+        "position": [
+          2.55,
+          2.38,
+          2.65
+        ],
+        "range": 9.2,
+        "intensity": 0.48,
+        "color": "#FFA64E",
+        "spot": 0.0,
+        "shadows": true
+      },
+      {
+        "position": [
+          -2.55,
+          2.34,
+          -2.55
+        ],
+        "range": 8.8,
+        "intensity": 0.46,
+        "color": "#FFAC58",
+        "spot": 0.0,
+        "shadows": false
+      },
+      {
+        "position": [
+          0.0,
+          1.35,
+          0.0
+        ],
+        "range": 13.0,
+        "intensity": 0.36,
+        "color": "#8CB2BC",
+        "spot": 0.0,
+        "shadows": false
+      },
+      {
+        "position": [
+          0.0,
+          -1.5,
+          0.0
+        ],
+        "range": 16.0,
+        "intensity": 1.05,
+        "color": "#AEB6BA",
+        "spot": 0.0,
+        "reach": "ceiling",
+        "shadows": false
+      }
+    ],
+    "pickupSpot": [
+      0.0,
+      0.12,
+      0.0
+    ],
+    "shader": {
+      "_RampContrast": "9",
+      "_RampOffset": "0",
+      "_RampColor1": "#1E242A",
+      "_SpecularOpacity": "0.025"
+    },
+    "card": {
+      "height": 12.0,
+      "fov": 54.0,
+      "hide": [
+        "ceiling"
+      ]
+    }
+  },
+  "effects": [],
+  "cards": {
+    "north": "cards/sunken_aqueduct-north.png",
+    "east": "cards/sunken_aqueduct-east.png",
+    "south": "cards/sunken_aqueduct-south.png",
+    "west": "cards/sunken_aqueduct-west.png"
+  },
+  "audio": {
+    "ambienceClip": "stonebassy",
+    "reverbPreset": "SewerPipe",
+    "reverbMinDistance": 4.2,
+    "reverbMaxDistance": 5.0,
+    "duckActiveMusicTo": 0.08
+  }
+}

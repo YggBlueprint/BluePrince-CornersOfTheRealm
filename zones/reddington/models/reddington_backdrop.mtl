@@ -1,0 +1,352 @@
+# Blender 5.3.0 MTL File: 'None'
+# www.blender.org
+
+newmtl brass_gold
+Ns 547.600037
+Ka 0.880000 0.880000 0.880000
+Kd 0.720000 0.540000 0.200000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 3
+
+newmtl brick_press
+Ns 14.400002
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_brick_press.png
+
+newmtl cliff_rock
+Ns 3.600000
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_cliff_rock.png
+
+newmtl copper_pipe
+Ns 435.599945
+Ka 0.780000 0.780000 0.780000
+Kd 0.520000 0.310000 0.190000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 3
+
+newmtl fabric_cream
+Ns 25.600010
+Ka 1.000000 1.000000 1.000000
+Kd 0.740000 0.710000 0.650000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+
+newmtl glass_dark
+Ns 774.400024
+Ka 0.120000 0.120000 0.120000
+Kd 0.120000 0.190000 0.280000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 3
+
+newmtl glow_amber
+Ns 518.400024
+Ka 1.000000 1.000000 1.000000
+Kd 1.000000 0.440000 0.070000
+Ks 0.500000 0.500000 0.500000
+Ke 2.850000 1.254000 0.199500
+Ni 1.500000
+d 1.000000
+illum 2
+
+newmtl glow_window
+Ns 462.399994
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_window_warm.png
+map_Ke textures/tex_red_window_warm.png
+
+newmtl grass_moss
+Ns 6.399997
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_grass_meadow.png
+
+newmtl iron_dark
+Ns 291.599945
+Ka 0.700000 0.700000 0.700000
+Kd 0.090000 0.100000 0.120000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 3
+
+newmtl lab_glass
+Ns 608.399963
+Ka 0.050000 0.050000 0.050000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 3
+map_Kd textures/tex_red_lab_glass.png
+
+newmtl mountain_foothill
+Ns 2.500001
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_mountain_rock.png
+
+newmtl plaster_cool
+Ns 14.400002
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_plaster_cool.png
+
+newmtl plaster_cream
+Ns 14.400002
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_plaster_warm.png
+
+newmtl plaster_ochre
+Ns 14.400002
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_plaster_ochre.png
+
+newmtl roof_ochre
+Ns 25.600010
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_roof_ochre.png
+
+newmtl roof_ochre_dk
+Ns 19.599997
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_roof_ochre.png
+
+newmtl roof_slate
+Ns 48.400013
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_roof_slate.png
+
+newmtl roof_slate_dk
+Ns 32.400002
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_roof_slate.png
+
+newmtl shutter_green
+Ns 57.600006
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_shutter_green.png
+
+newmtl sign_ruffington
+Ns 115.599983
+Ka 0.050000 0.050000 0.050000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 3
+map_Kd textures/tex_red_sign_ruffington.png
+
+newmtl sign_synka
+Ns 176.400024
+Ka 0.150000 0.150000 0.150000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 3
+map_Kd textures/tex_red_sign_synka.png
+
+newmtl stone_ashlar
+Ns 22.499992
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_ashlar_stone.png
+
+newmtl stone_cobble
+Ns 48.400013
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_cobble_slate.png
+
+newmtl stone_cobble_lt
+Ns 39.999996
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_cobble_lt.png
+
+newmtl stone_dark
+Ns 10.000005
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_stone_dark.png
+
+newmtl stone_moss
+Ns 10.000005
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_moss_stone.png
+
+newmtl synka_concrete
+Ns 32.400002
+Ka 0.080000 0.080000 0.080000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 3
+map_Kd textures/tex_red_synka_concrete.png
+
+newmtl terracotta
+Ns 19.599997
+Ka 1.000000 1.000000 1.000000
+Kd 0.530000 0.280000 0.190000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+
+newmtl valley_meadow_far
+Ns 3.600000
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_grass_meadow.png
+
+newmtl valley_road
+Ns 10.000005
+Ka 1.000000 1.000000 1.000000
+Kd 0.360000 0.330000 0.270000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+
+newmtl valley_water
+Ns 577.599976
+Ka 0.080000 0.080000 0.080000
+Kd 0.240000 0.360000 0.470000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 3
+
+newmtl wood_oak
+Ns 48.400013
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_wood_oak.png
+
+newmtl wood_timber
+Ns 25.600010
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_timber_dark.png
+
+newmtl wood_walnut_dk
+Ns 78.399986
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_timber_dark.png

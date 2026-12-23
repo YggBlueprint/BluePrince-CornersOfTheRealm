@@ -1,0 +1,24 @@
+# ==============================================================================
+# Blue Prince: Corners of the Realm - Public Repo .gitignore
+# Note: Do NOT ignore *.obj — Wavefront 3D .obj models are required build assets.
+# ==============================================================================
+
+# --- .NET / C# Build Outputs ---
+**/bin/
+**/obj/
+.vs/
+.vscode/
+*.user
+*.suo
+*.pdb
+*.tmp
+~$*
+
+# --- Python Caches ---
+**/__pycache__/
+*.py[cod]
+*.bak
+
+# --- Built .pak Archives & Release Staging Outputs ---
+dist/
+*.bin
