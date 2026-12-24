@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 using BluePrinceFramework.Hosting;
 using MelonLoader;
 
-[assembly: MelonInfo(typeof(BluePrinceExpansion.ExpansionCore), "YggBp-CornersOfTheRealm", "0.1.0", "YggBlueprint", null)]
+[assembly: MelonInfo(typeof(BluePrinceExpansion.ExpansionCore), "YggBp-CornersOfTheRealm", "0.11", "YggBlueprint", null)]
 [assembly: MelonGame("Dogubomb", "BLUE PRINCE")]
 [assembly: MelonOptionalDependencies("YggBp-QuickSave")]
 
@@ -155,29 +155,31 @@ namespace BluePrinceExpansion
                 Id = "Reddington",
                 MinValidY = 44.0f,
                 IsPlayerInZone = pos => World.ReddingtonZoneController.IsInReddington,
-                FallbackSpawn = World.ReddingtonZoneController.ReddingtonOrigin + new UnityEngine.Vector3(0f, 1.5f, 4.0f)
+                FallbackSpawn = World.ReddingtonZoneController.ReddingtonOrigin + new UnityEngine.Vector3(0f, 1.5f, 4.0f),
+                EnsureSurfaceReadyOnRecovery = false
             });
             BluePrinceFramework.Player.VoidSafetyNet.RegisterZone(new BluePrinceFramework.Player.VoidSafetyZone
             {
                 Id = "OrindianB2",
                 MinValidY = -38.0f,
                 IsPlayerInZone = pos => Orindia.OrindianCastleGrid.IsPlayerInOrindianCastle,
-                FallbackSpawn = new UnityEngine.Vector3(170.0f, -24.5f, 15.0f)
+                FallbackSpawn = new UnityEngine.Vector3(170.0f, -24.5f, 15.0f),
+                EnsureSurfaceReadyOnRecovery = false
             });
             BluePrinceFramework.Player.VoidSafetyNet.RegisterZone(new BluePrinceFramework.Player.VoidSafetyZone
             {
                 Id = "Belvedere",
                 MinValidY = -6.0f,
                 IsPlayerInZone = pos => pos.z >= 99.0f && pos.z <= 135.0f && pos.x >= 6.0f && pos.x <= 64.0f && pos.y > -12.0f,
-                FallbackSpawn = new UnityEngine.Vector3(35.0f, 1.2f, 108.0f)
+                FallbackSpawn = new UnityEngine.Vector3(35.0f, 1.2f, 108.0f),
+                RequireSafeAnchorAboveMinY = true,
+                EnsureSurfaceReadyOnRecovery = true
             });
-            BluePrinceFramework.Player.VoidSafetyNet.RegisterZone(new BluePrinceFramework.Player.VoidSafetyZone
-            {
-                Id = "EastGarden",
-                MinValidY = -4.5f,
-                IsPlayerInZone = pos => pos.x >= 59.0f && pos.x <= 75.0f && pos.z >= 3.0f && pos.z <= 106.0f && pos.y > -12.0f && pos.y < 10.0f,
-                FallbackSpawn = new UnityEngine.Vector3(69.0f, 1.2f, 26.0f)
-            });
+            // Note: East Garden is intentionally NOT registered as a surface AABB VoidSafetyZone because
+            // the vanilla Basement (Powerbox, Bookslide, Elevator Call Button, Pullers/Lifters at
+            // X=[62..75], Z=[20..55], Y=[-11..-7]) and Grounds Tunnel sit directly beneath it.
+            // East Garden relies on its solid colliders plus VoidSafetyNet's GlobalAbyssMinY (-90m)
+            // fallback back to the player's last grounded safe position.
         }
 
         public void OnDayStarted(int dayNumber)

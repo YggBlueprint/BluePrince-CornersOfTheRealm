@@ -84,8 +84,9 @@ namespace BluePrinceFramework.Player
         }
 
         /// <summary>
-        /// Ensures surface Manor GridManager, /TERRAIN culler, and FirstPersonController.EnableYCheck
-        /// are active whenever any warp or fast-travel leaves the Underground.
+        /// Ensures surface Manor GridManager (<see cref="GridState.NORMAL"/> + room colliders),
+        /// <c>/ROOMS</c> and <c>/TERRAIN</c> cullers, and <c>FirstPersonController.EnableYCheck</c>
+        /// are active whenever any warp or recovery intentionally targets the Mount Holly surface world.
         /// </summary>
         public static void EnsureSurfaceWorldReady()
         {
@@ -100,10 +101,25 @@ namespace BluePrinceFramework.Player
             try
             {
                 var gm = GridManager.Instance;
-                if (gm != null && gm.CurrentState == GridState.ALL_OFF)
+                if (gm != null)
                 {
-                    gm.CurrentState = GridState.NORMAL;
+                    if (gm.CurrentState != GridState.NORMAL)
+                        gm.CurrentState = GridState.NORMAL;
                     try { gm.EnableRoomColliders(); } catch { }
+                }
+
+                // Wake /ROOMS master Culler if disabled while underground or outdoors
+                var roomsGo = GameObject.Find("/ROOMS");
+                if (roomsGo != null)
+                {
+                    if (!roomsGo.activeSelf)
+                        roomsGo.SetActive(true);
+                    var roomsCuller = roomsGo.GetComponent<Culler>();
+                    if (roomsCuller != null && roomsCuller.CullingType == CullingState.Forced_off)
+                    {
+                        roomsCuller.CullingType = CullingState.Auto;
+                        try { roomsCuller.TurnOn(); } catch { }
+                    }
                 }
 
                 var terrainGo = GameSceneCache.GetTerrainRoot();

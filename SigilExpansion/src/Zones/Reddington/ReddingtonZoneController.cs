@@ -1088,7 +1088,7 @@ namespace BluePrinceExpansion.World
                     ? _lastGarageRoom.TransformPoint(new Vector3(-1.35f, 1.05f, -0.2f))
                     : new Vector3(0f, 1.2f, 0f));
 
-            WarpPlayerClean(dest, _garageReturnPlayerYaw);
+            WarpPlayerClean(dest, _garageReturnPlayerYaw, ensureSurfaceReady: true);
             ExpansionCore.DebugInfo($"[Reddington] Drove back to Mt. Holly Garage (scratchesToday={CarScratchesToday}/2).");
         }
 
@@ -1097,8 +1097,11 @@ namespace BluePrinceExpansion.World
         // Safe Player Warp (Correct MouseLook Facing & Zero Gravity Glitches)
         // ====================================================================
 
-        private static void WarpPlayerClean(Vector3 targetPos, float yawDeg) =>
-            BluePrinceFramework.Player.PlayerControlService.TeleportImmediate(targetPos, yawDeg);
+        private static void WarpPlayerClean(Vector3 targetPos, float yawDeg, bool ensureSurfaceReady = false) =>
+            BluePrinceFramework.Player.PlayerControlService.TeleportImmediate(
+                targetPos,
+                yawDeg,
+                ensureSurfaceReady: ensureSurfaceReady);
 
     }
 }

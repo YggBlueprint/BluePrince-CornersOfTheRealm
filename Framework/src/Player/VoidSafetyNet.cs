@@ -20,6 +20,19 @@ namespace BluePrinceFramework.Player
         public Func<Vector3, bool> IsPlayerInZone { get; init; }
         /// <summary>Optional fallback recovery point if no grounded safe position was recorded yet.</summary>
         public Vector3 FallbackSpawn { get; init; }
+        /// <summary>
+        /// When true (recommended for surface AABB zones stacked over vanilla underground spaces),
+        /// only triggers a zone breach if the player's last grounded safe position was above
+        /// <see cref="MinValidY"/> + 0.5m, preventing underground players from ever being pulled up
+        /// to this zone's <see cref="FallbackSpawn"/>.
+        /// </summary>
+        public bool RequireSafeAnchorAboveMinY { get; init; }
+        /// <summary>
+        /// When true, recovering back into this zone (to its safe anchor or <see cref="FallbackSpawn"/>)
+        /// intentionally targets the Mount Holly surface world and passes <c>ensureSurfaceReady: true</c>
+        /// to <see cref="PlayerControlService.TeleportImmediate"/>. Keep false for isolated or underground zones.
+        /// </summary>
+        public bool EnsureSurfaceReadyOnRecovery { get; init; }
     }
 
     /// <summary>
@@ -40,6 +53,7 @@ namespace BluePrinceFramework.Player
         private bool _hasSafePos;
         private Vector3 _lastSafePos;
         private string _lastSafeZoneId = "Manor";
+        private bool _lastSafeEnsureSurfaceReady;
         private int _recoveryCount;
         private float _lastRecoveryTime = -10f;
         private string _lastRecoveryLog = "";
@@ -61,12 +75,14 @@ namespace BluePrinceFramework.Player
         {
             _hasSafePos = false;
             _lastSafeZoneId = "Manor";
+            _lastSafeEnsureSurfaceReady = false;
             _lastRecoveryTime = -10f;
         }
 
         public void OnSceneExited()
         {
             _hasSafePos = false;
+            _lastSafeEnsureSurfaceReady = false;
         }
 
         public static void RegisterZone(VoidSafetyZone zone)
@@ -83,10 +99,11 @@ namespace BluePrinceFramework.Player
             list.Add(zone);
         }
 
-        public static void RecordSafePosition(Vector3 worldPos, string zoneId = null)
+        public static void RecordSafePosition(Vector3 worldPos, string zoneId = null, bool ensureSurfaceReady = false)
         {
             Instance._lastSafePos = worldPos;
             Instance._hasSafePos = true;
+            Instance._lastSafeEnsureSurfaceReady = ensureSurfaceReady;
             if (!string.IsNullOrEmpty(zoneId))
                 Instance._lastSafeZoneId = zoneId;
         }
@@ -132,6 +149,12 @@ namespace BluePrinceFramework.Player
             // Check for void breach inside an active custom zone or global abyss
             bool zoneBreach = activeZone != null && pos.y < activeZone.MinValidY;
             bool abyssBreach = pos.y < GlobalAbyssMinY;
+            if (zoneBreach && activeZone.RequireSafeAnchorAboveMinY &&
+                (!_hasSafePos || _lastSafePos.y < activeZone.MinValidY + 0.5f))
+            {
+                // Player came from below this surface zone (e.g. vanilla underground), not by falling out of it.
+                zoneBreach = false;
+            }
             if (zoneBreach && (cc.isGrounded || HasSolidFloorBeneath(pos, playerTf)))
             {
                 // Player is standing on a real walkable surface (e.g. a vanilla underground tunnel
@@ -145,26 +168,33 @@ namespace BluePrinceFramework.Player
 
                 string breachZone = activeZone != null ? activeZone.Id : "GlobalAbyss";
                 Vector3 recoverPos;
+                bool ensureSurfaceReady;
                 if (_hasSafePos && (activeZone == null || _lastSafePos.y >= activeZone.MinValidY + 0.5f))
                 {
                     recoverPos = _lastSafePos + Vector3.up * 0.25f;
+                    ensureSurfaceReady = activeZone != null
+                        ? activeZone.EnsureSurfaceReadyOnRecovery
+                        : _lastSafeEnsureSurfaceReady;
                 }
                 else if (activeZone != null && activeZone.FallbackSpawn != Vector3.zero)
                 {
                     recoverPos = activeZone.FallbackSpawn;
+                    ensureSurfaceReady = activeZone.EnsureSurfaceReadyOnRecovery;
                 }
                 else
                 {
                     recoverPos = new Vector3(35.0f, 1.2f, 15.0f); // Entrance Hall safe fallback
+                    ensureSurfaceReady = true;
                 }
 
                 _lastRecoveryLog = $"{breachZone}@({pos.x:F1},{pos.y:F1},{pos.z:F1})->({recoverPos.x:F1},{recoverPos.y:F1},{recoverPos.z:F1})";
                 FrameworkCore.LogError(
                     $"[VoidSafetyNet] Caught fall-through in '{breachZone}' at ({pos.x:F2}, {pos.y:F2}, {pos.z:F2})! " +
-                    $"Recovering player to safe anchor ({recoverPos.x:F2}, {recoverPos.y:F2}, {recoverPos.z:F2}).");
+                    $"Recovering player to safe anchor ({recoverPos.x:F2}, {recoverPos.y:F2}, {recoverPos.z:F2}) (ensureSurfaceReady={ensureSurfaceReady}).");
 
                 PlayerControlService.TeleportImmediate(
                     recoverPos,
+                    ensureSurfaceReady: ensureSurfaceReady,
                     setFacingYaw: false,
                     resolveSolidFloor: true,
                     toggleFpc: false,
@@ -180,6 +210,7 @@ namespace BluePrinceFramework.Player
                     _lastSafePos = pos;
                     _hasSafePos = true;
                     _lastSafeZoneId = activeZone != null ? activeZone.Id : "Manor";
+                    _lastSafeEnsureSurfaceReady = activeZone != null && activeZone.EnsureSurfaceReadyOnRecovery;
                 }
             }
         }

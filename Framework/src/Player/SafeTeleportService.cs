@@ -237,7 +237,7 @@ namespace BluePrinceFramework.Player
             if (req != null)
             {
                 if (foundFloor)
-                    VoidSafetyNet.RecordSafePosition(landing);
+                    VoidSafetyNet.RecordSafePosition(landing, ensureSurfaceReady: req.EnsureSurfaceReady);
                 try { req.OnCompleted?.Invoke(landing); }
                 catch (Exception ex) { FrameworkCore.LogWarning($"[SafeTeleportService] OnCompleted error: {ex.Message}"); }
             }

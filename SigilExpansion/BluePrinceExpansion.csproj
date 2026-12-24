@@ -6,8 +6,8 @@
     <RootNamespace>BluePrinceExpansion</RootNamespace>
     <AssemblyName>YggBp-CornersOfTheRealm</AssemblyName>
     <LangVersion>latest</LangVersion>
-    <AssemblyVersion>0.1.0.0</AssemblyVersion>
-    <FileVersion>0.1.0.0</FileVersion>
+    <AssemblyVersion>0.11.0.0</AssemblyVersion>
+    <FileVersion>0.11.0.0</FileVersion>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
