@@ -2,6 +2,8 @@
 
 A fan-and-AI-made unofficial expansion for **Blue Prince**. A fresh save file is recommended.
 
+IMPORTANT NOTE: only supports Mouse + Keyboard at the moment. With a Controller you won't be able to interact with any of the expansion's content. This will be fixed in a future version.
+
 > **SPOILERS:** The source code, 3D models, textures, and asset filenames in this repository make no effort to hide puzzles, secrets, or endings—for either vanilla **Blue Prince** or **Corners of the Realm**. Do not browse the source if you want to avoid spoilers.
 
 > **Framework Attribution:** Room-injection mechanics, shader/UV2 surface mapping, and procedural modeling conventions are inspired by and adapted for **MelonLoader (.NET 6 IL2CPP)** from the MIT-licensed [ModHolly](https://github.com/nf807942/ModHolly-Blue-Prince-Modding-Framework) framework.
