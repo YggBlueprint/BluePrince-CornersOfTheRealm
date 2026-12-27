@@ -69,8 +69,11 @@ namespace BluePrinceExpansion.Powers
 
         private bool _pendingPostSpawnRefresh;
         private int _postSpawnRefreshFrame;
+        private bool _pendingUpgradeSync;
+        private float _upgradeSyncAt;
 
-        private readonly List<(GameObject RoomGo, int TileIdx)> _preservedSpawnedRooms = new List<(GameObject, int)>(2);
+        private readonly List<(GameObject RoomGo, int TileIdx, GameObject EngineGo, int Yaw)> _preservedSpawnedRooms =
+            new List<(GameObject, int, GameObject, int)>(2);
         private readonly List<Transform> _preservedRoomTfs = new List<Transform>(2);
         private GameObject _preservedRoomGo;
         private Transform _preservedRoomTf;
@@ -132,6 +135,7 @@ namespace BluePrinceExpansion.Powers
             _instance._awaitingDayResolution = false;
             _instance._pendingMorningSpawn = false;
             _instance._pendingPostSpawnRefresh = false;
+            _instance._pendingUpgradeSync = false;
 
             // Re-link preserved room transforms so SigilManager.CheckDraftLock ignores preserved overnight rooms
             _instance._preservedSpawnedRooms.Clear();
@@ -159,7 +163,7 @@ namespace BluePrinceExpansion.Powers
                         if (Mathf.Abs(pos.x - targetX) <= 2.5f && Mathf.Abs(pos.z - targetZ) <= 2.5f)
                         {
                             _instance._preservedRoomTfs.Add(ch);
-                            _instance._preservedSpawnedRooms.Add((ch.gameObject, tileIdx));
+                            _instance._preservedSpawnedRooms.Add((ch.gameObject, tileIdx, null, 0));
                             if (_instance._preservedRoomTf == null)
                             {
                                 _instance._preservedRoomTf = ch;
@@ -207,6 +211,8 @@ namespace BluePrinceExpansion.Powers
             _morningSpawnAttempts = 0;
             _pendingPostSpawnRefresh = false;
             _postSpawnRefreshFrame = -1;
+            _pendingUpgradeSync = false;
+            _upgradeSyncAt = 0f;
             _preservedSpawnedRooms.Clear();
             _preservedRoomTfs.Clear();
             _preservedRoomGo = null;
@@ -277,7 +283,7 @@ namespace BluePrinceExpansion.Powers
         public void OnUpdate()
         {
             // Zero per-frame cost during normal gameplay once today's morning check & restore are done
-            if (!_awaitingDayResolution && !_pendingMorningSpawn && !_pendingPostSpawnRefresh)
+            if (!_awaitingDayResolution && !_pendingMorningSpawn && !_pendingPostSpawnRefresh && !_pendingUpgradeSync)
                 return;
 
             if (GridManager.Instance == null || BluePrinceFramework.Persistence.QuickSaveRuntimeGate.IsQuickLoadActive)
@@ -327,6 +333,8 @@ namespace BluePrinceExpansion.Powers
                         _pendingMorningSpawn = false;
                         _pendingPostSpawnRefresh = true;
                         _postSpawnRefreshFrame = Time.frameCount + 2;
+                        _pendingUpgradeSync = true;
+                        _upgradeSyncAt = now + 6.5f;
                     }
                     else if (_morningSpawnAttempts >= 12)
                     {
@@ -344,12 +352,19 @@ namespace BluePrinceExpansion.Powers
                     _pendingPostSpawnRefresh = false;
                     FinishPostSpawnRefresh();
                 }
+
+                if (_pendingUpgradeSync && now >= _upgradeSyncAt)
+                {
+                    _pendingUpgradeSync = false;
+                    RefreshPreservedMapVisualsAfterUpgradePass();
+                }
             }
             catch (Exception ex)
             {
                 _awaitingDayResolution = false;
                 _pendingMorningSpawn = false;
                 _pendingPostSpawnRefresh = false;
+                _pendingUpgradeSync = false;
                 ExpansionCore.Log.Error($"[CoraricaPermafrost] OnUpdate error: {ex}");
             }
         }
@@ -832,7 +847,8 @@ namespace BluePrinceExpansion.Powers
             if (enginesGo != null && !string.IsNullOrEmpty(engineName))
             {
                 var engTf = enginesGo.transform.Find(engineName);
-                var fsm = engTf != null ? FindMainFsm(engTf.gameObject) : null;
+                var subFsm = ResolveActiveUpgradeSubEngineFsm(engTf);
+                var fsm = subFsm ?? (engTf != null ? FindMainFsm(engTf.gameObject) : null);
                 string rn = fsm?.FsmVariables?.FindFsmString("ROOM NAME")?.Value;
                 if (!string.IsNullOrWhiteSpace(rn))
                     return rn.Trim();
@@ -849,6 +865,99 @@ namespace BluePrinceExpansion.Powers
             }
 
             return !string.IsNullOrWhiteSpace(fallbackPrefab) ? fallbackPrefab : engineName;
+        }
+
+        // Exact vanilla PLAN PICKER -> Floorplan Upgrade mapping for all 15 upgradeable base rooms (59 sub-engines).
+        // Vanilla PLAN PICKER waits 5.0s at dawn before mutating parent Room Engines via /__SYSTEM/Floorplan Upgrade,
+        // so resolving the active child sub-engine directly gives immediate upgraded map textures & ROOM NAME at dawn.
+        private static readonly Dictionary<string, (string GpmVar, string[] SubEngines)> VanillaUpgradeTable =
+            new Dictionary<string, (string, string[])>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["STOREROOM"] = ("Upgrade Storeroom", new[]
+                {
+                    "STOREROOM (keys)", "STOREROOM (gems)", "STOREROOM (coins)"
+                }),
+                ["SPARE ROOM"] = ("Upgrade Spare Room", new[]
+                {
+                    "SPARE BEDROOM", "SPARE GREENROOM", "SPARE HALL",
+                    "SERVANT'S SPARE QUARTERS", "HER LADYSHIP'S SPARE ROOM", "SPARE MASTER BEDROOM",
+                    "SPARE FOYER", "SPARE SECRET PASSAGE", "SPARE GREAT HALL",
+                    "SPARE VERANDA", "SPARE TERRACE", "SPARE PATIO"
+                }),
+                ["MAIL ROOM"] = ("Upgrade Mail Room", new[]
+                {
+                    "MAIL ROOM (sameday)", "MAIL ROOM (nocontact)", "MAIL ROOM (freight)"
+                }),
+                ["COURTYARD"] = ("Upgrade Courtyard", new[]
+                {
+                    "COURTYARD (gems)", "COURTYARD (digs)", "COURTYARD (corriyard)"
+                }),
+                ["BUNK ROOM"] = ("Upgrade Bunk Room", new[]
+                {
+                    "BUNK ROOM keys", "BUNK ROOM gems", "BUNK ROOM coins"
+                }),
+                ["CLOSET"] = ("Upgrade Closet", new[]
+                {
+                    "HALLWAY CLOSET", "BEDROOM CLOSET", "EMPTY CLOSET"
+                }),
+                ["HALLWAY"] = ("Upgrade Hallway", new[]
+                {
+                    "HALLWAY (1key)", "HALLWAY (1trunk)", "HALLWAY (Tomorrow)"
+                }),
+                ["BOUDOIR"] = ("Upgrade Boudoir", new[]
+                {
+                    "BOUDOIR (walk)", "BOUDOIR (par)", "BOUDOIR (obs)"
+                }),
+                ["PARLOR"] = ("Upgrade Parlor", new[]
+                {
+                    "PARLOR (3gems)", "PARLOR (windup)", "FUNERAL PARLOR"
+                }),
+                ["BILLIARD ROOM"] = ("Upgrade Billiard", new[]
+                {
+                    "SPEAKEASY", "BREAK ROOM", "POOL HALL"
+                }),
+                ["GUEST BEDROOM"] = ("Upgrade Guest Bedroom", new[]
+                {
+                    "GUESS BEDROOM", "QUEST BEDROOM", "GEIST BEDROOM"
+                }),
+                ["NURSERY"] = ("Upgrade Nursery", new[]
+                {
+                    "NURSERY10", "NURSES STATION", "INDOOR NURSERY"
+                }),
+                ["AQUARIUM"] = ("Upgrade Aquarium", new[]
+                {
+                    "AQUARIUM (golfish)", "AQUARIUM (starfish)", "AQUARIUM (electric eel)"
+                }),
+                ["NOOK"] = ("Upgrade Nook", new[]
+                {
+                    "NOOK (2keys)", "BREAKFAST NOOK", "READING NOOK"
+                }),
+                ["CLOISTER"] = ("Upgrade Cloister", new[]
+                {
+                    "CLOISTER OF DAUJA", "CLOISTER OF DRAXUS", "CLOISTER OF JOYA", "CLOISTER OF LYDIA",
+                    "CLOISTER OF MILA", "CLOISTER OF ORINDA", "CLOISTER OF RYNNA", "CLOISTER OF VEIA"
+                }),
+            };
+
+        private static PlayMakerFSM ResolveActiveUpgradeSubEngineFsm(Transform engTf)
+        {
+            if (engTf == null || engTf.childCount == 0)
+                return null;
+
+            if (!VanillaUpgradeTable.TryGetValue(engTf.name, out var entry))
+                return null;
+
+            var gpmFsm = ExpansionSceneCache.GetPersistentFsm();
+            if (gpmFsm?.FsmVariables == null)
+                return null;
+
+            int level = gpmFsm.FsmVariables.FindFsmInt(entry.GpmVar)?.Value ?? 0;
+            if (level < 1 || level > entry.SubEngines.Length)
+                return null;
+
+            string subName = entry.SubEngines[level - 1];
+            var subTf = engTf.Find(subName);
+            return subTf != null ? FindMainFsm(subTf.gameObject) : null;
         }
 
         // --------------------------------------------------------------------
@@ -938,12 +1047,18 @@ namespace BluePrinceExpansion.Powers
             roomGo.transform.position = worldPos;
             roomGo.transform.rotation = worldRot;
 
+            var upgradeSubFsm = ResolveActiveUpgradeSubEngineFsm(engTf);
+            var visualEngFsm = upgradeSubFsm ?? engFsm;
+
             // Mark preserved transform BEFORE SetActive so SigilManager.CheckDraftLock ignores it!
-            _preservedSpawnedRooms.Add((roomGo, tileIdx));
+            _preservedSpawnedRooms.Add((roomGo, tileIdx, engTf.gameObject, yaw));
             _preservedRoomTfs.Add(roomGo.transform);
-            string displayName = !string.IsNullOrWhiteSpace(savedRoomName)
-                ? savedRoomName
-                : (engFsm.FsmVariables.FindFsmString("ROOM NAME")?.Value ?? engTf.name);
+            string upgradedRoomName = upgradeSubFsm?.FsmVariables?.FindFsmString("ROOM NAME")?.Value;
+            string displayName = !string.IsNullOrWhiteSpace(upgradedRoomName)
+                ? upgradedRoomName.Trim()
+                : (!string.IsNullOrWhiteSpace(savedRoomName)
+                    ? savedRoomName
+                    : (engFsm.FsmVariables.FindFsmString("ROOM NAME")?.Value ?? engTf.name));
             string coord = $"{(char)('A' + col)}{rank + 1}";
             if (_preservedRoomGo == null)
             {
@@ -975,7 +1090,7 @@ namespace BluePrinceExpansion.Powers
 
             // 4. Sync Tile N occupancy, Map Tile N directional texture, and Rooms in House
             //    (Do NOT attach the Frost overlay here: it is reserved strictly for rooms sealed today.)
-            SyncPreservedTileAndMap(tileTf, engTf.gameObject, engFsm, displayName, yaw);
+            SyncPreservedTileAndMap(tileTf, engTf.gameObject, visualEngFsm, displayName, yaw);
             AddEngineToRoomsInHouse(engTf.gameObject);
 
             // 5. Initialize preserved room doors + reconcile with already-present dawn neighbors (Entrance Hall, Foundation, Antechamber)
@@ -997,13 +1112,54 @@ namespace BluePrinceExpansion.Powers
 
             for (int i = 0; i < _preservedSpawnedRooms.Count; i++)
             {
-                var (roomGo, tileIdx) = _preservedSpawnedRooms[i];
+                var (roomGo, tileIdx, engineGo, _) = _preservedSpawnedRooms[i];
                 if (roomGo == null || tileIdx < 1 || tileIdx > 45) continue;
                 var tileTf = gridGo.transform.Find($"Tile {tileIdx}");
                 if (tileTf == null) continue;
                 int rank = (tileIdx - 1) / 5;
                 SetTargetTileContext(gridGo, tileTf.gameObject, tileIdx, rank + 1);
                 RefreshRoomArtAndLights(roomGo, tileTf.gameObject);
+
+                // Belt-and-suspenders: ensure Map Tile N's Room Engine stays bound after its first Start() frame
+                if (engineGo != null)
+                {
+                    var mapTileTf = tileTf.Find($"Map Tile {tileIdx}");
+                    var mapFsm = mapTileTf != null ? FindMainFsm(mapTileTf.gameObject) : null;
+                    if (mapFsm?.FsmVariables != null)
+                        SetGoVar(mapFsm.FsmVariables, "Room Engine", engineGo);
+                }
+            }
+        }
+
+        private void RefreshPreservedMapVisualsAfterUpgradePass()
+        {
+            if (_preservedSpawnedRooms.Count == 0)
+                return;
+
+            var gridGo = GetTheGrid();
+            if (gridGo == null) return;
+
+            for (int i = 0; i < _preservedSpawnedRooms.Count; i++)
+            {
+                var (roomGo, tileIdx, engineGo, yaw) = _preservedSpawnedRooms[i];
+                if (roomGo == null || engineGo == null || tileIdx < 1 || tileIdx > 45) continue;
+                var tileTf = gridGo.transform.Find($"Tile {tileIdx}");
+                if (tileTf == null) continue;
+
+                // After PLAN PICKER's 5s Wait + Floorplan Upgrade (and any mod upgrade listeners),
+                // re-sync Map Tile N's directional texture and TILE ROOM NAME from the live upgraded engine.
+                var upgradeSubFsm = ResolveActiveUpgradeSubEngineFsm(engineGo.transform);
+                var liveEngFsm = FindMainFsm(engineGo);
+                var visualEngFsm = upgradeSubFsm ?? liveEngFsm;
+                if (visualEngFsm == null) continue;
+
+                string liveRoomName = visualEngFsm.FsmVariables?.FindFsmString("ROOM NAME")?.Value;
+                if (!string.IsNullOrWhiteSpace(liveRoomName))
+                    liveRoomName = liveRoomName.Trim();
+
+                SyncPreservedTileAndMap(tileTf, engineGo, visualEngFsm, liveRoomName, yaw);
+                if (i == 0 && !string.IsNullOrWhiteSpace(liveRoomName))
+                    _preservedDisplayName = liveRoomName;
             }
         }
 
@@ -1036,15 +1192,18 @@ namespace BluePrinceExpansion.Powers
             }
         }
 
-        private static void SyncPreservedTileAndMap(Transform tileTf, GameObject engineGo, PlayMakerFSM engFsm, string roomName, int yaw)
+        private static void SyncPreservedTileAndMap(Transform tileTf, GameObject engineGo, PlayMakerFSM visualEngFsm, string roomName, int yaw)
         {
             var tileFsm = FindMainFsm(tileTf.gameObject);
             if (tileFsm?.FsmVariables != null)
             {
-                var rn = tileFsm.FsmVariables.FindFsmString("TILE ROOM NAME")
-                    ?? tileFsm.FsmVariables.FindFsmString("Room Name")
-                    ?? tileFsm.FsmVariables.FindFsmString("ROOM NAME");
-                if (rn != null) rn.Value = roomName;
+                if (!string.IsNullOrWhiteSpace(roomName))
+                {
+                    var rn = tileFsm.FsmVariables.FindFsmString("TILE ROOM NAME")
+                        ?? tileFsm.FsmVariables.FindFsmString("Room Name")
+                        ?? tileFsm.FsmVariables.FindFsmString("ROOM NAME");
+                    if (rn != null) rn.Value = roomName;
+                }
 
                 var filled = tileFsm.FsmVariables.FindFsmBool("Filled")
                     ?? tileFsm.FsmVariables.FindFsmBool("Occupied");
@@ -1064,6 +1223,10 @@ namespace BluePrinceExpansion.Powers
             }
             if (mapTileTf == null) return;
 
+            // Activate Map Tile N BEFORE assigning FsmVariables so PlayMakerFSM.Awake() does not wipe `Room Engine` back to null!
+            if (!mapTileTf.gameObject.activeSelf)
+                mapTileTf.gameObject.SetActive(true);
+
             string dirVar = yaw switch
             {
                 90 => "EAST",
@@ -1071,7 +1234,7 @@ namespace BluePrinceExpansion.Powers
                 270 => "WEST",
                 _ => "NORTH"
             };
-            var tex = engFsm?.FsmVariables?.FindFsmTexture(dirVar)?.Value;
+            var tex = visualEngFsm?.FsmVariables?.FindFsmTexture(dirVar)?.Value;
 
             var mr = mapTileTf.GetComponent<MeshRenderer>();
             if (mr != null && tex != null)
@@ -1082,8 +1245,6 @@ namespace BluePrinceExpansion.Powers
             {
                 SetGoVar(mapFsm.FsmVariables, "Room Engine", engineGo);
             }
-
-            mapTileTf.gameObject.SetActive(true);
         }
 
         private static void AddEngineToRoomsInHouse(GameObject engineGo)

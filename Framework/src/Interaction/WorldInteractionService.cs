@@ -120,6 +120,11 @@ namespace BluePrinceFramework.Interaction
 
         private const string CursorOwnerKey = "BluePrinceFramework.WorldInteractionService";
 
+        private const float ControllerSpherecastRadius = 0.24f;
+        private const float ControllerAcquireAngleDeg = WorldHoverMagnet.ControllerAcquireAngleDeg;
+        private const float ControllerStickyReleaseAngleDeg = WorldHoverMagnet.ControllerStickyReleaseAngleDeg;
+        private const float ControllerStickyDistSlack = WorldHoverMagnet.ControllerStickyDistSlack;
+
         private readonly Dictionary<int, IWorldInteractable> _byColliderId = new Dictionary<int, IWorldInteractable>(64);
         private readonly List<Func<bool>> _blockPredicates = new List<Func<bool>>(8);
         private Il2CppStructArray<RaycastHit> _hitBuffer;
@@ -219,7 +224,9 @@ namespace BluePrinceFramework.Interaction
                 }
             }
 
-            if (Cursor.lockState == CursorLockMode.None && Cursor.visible)
+            if ((Cursor.lockState == CursorLockMode.None && Cursor.visible)
+                || ControllerFocusBlocker.IsBlocked
+                || ControllerFocusBlocker.IsVanillaSelectorActive())
             {
                 if (_currentHovered != null) ClearHover();
                 return;
@@ -238,8 +245,99 @@ namespace BluePrinceFramework.Interaction
             var ray = new Ray(cam.transform.position, cam.transform.forward);
             int hitCount = Physics.RaycastNonAlloc(ray, _hitBuffer, _maxRegisteredRange, ~(1 << 2), QueryTriggerInteraction.Collide);
 
+            IWorldInteractable matched = FindBestInteractableHit(hitCount, out int matchedId);
+
+            // Forgiving controller aim grace + sticky hysteresis (mirrors vanilla ClickableRaycaster + CustomCursorRenderer)
+            if (matched == null && ExpansionInputService.IsControllerActive())
+            {
+                // 1. Check forgiving spherecast + angle-weighted cone across nearby registered interactables
+                int sphereHits = Physics.SphereCastNonAlloc(ray, ControllerSpherecastRadius, _hitBuffer, _maxRegisteredRange, ~(1 << 2), QueryTriggerInteraction.Collide);
+                if (sphereHits > 0)
+                    matched = FindBestControllerSphereHit(cam, sphereHits, out matchedId);
+
+                // 2. Cone fallback for small/thin triggers within acquire angle (zero physics broadphase alloc)
+                if (matched == null)
+                    matched = FindBestControllerConeTarget(cam, ControllerAcquireAngleDeg, 0f, out matchedId);
+
+                // 3. Sticky hysteresis: keep current hovered object locked until player looks or moves far enough away!
+                if (_currentHovered != null && IsStickyTargetStillValid(cam, _currentHovered))
+                {
+                    if (matched == null)
+                    {
+                        matched = _currentHovered;
+                        matchedId = _currentHoveredId;
+                    }
+                    else if (!ReferenceEquals(matched, _currentHovered))
+                    {
+                        // Only switch away from sticky target if the new candidate is clearly closer to screen center
+                        float curAng = ComputeTargetAngleDeg(cam, _currentHovered.TargetCollider);
+                        float newAng = ComputeTargetAngleDeg(cam, matched.TargetCollider);
+                        if (newAng + 2.5f >= curAng)
+                        {
+                            matched = _currentHovered;
+                            matchedId = _currentHoveredId;
+                        }
+                    }
+                }
+            }
+
+            if (!ReferenceEquals(matched, _currentHovered))
+            {
+                if (_currentHovered != null)
+                {
+                    try { _currentHovered.OnHoverChanged(false); }
+                    catch (Exception ex) { FrameworkCore.LogError($"[WorldInteractionService] OnHoverChanged(false) error: {ex}"); }
+                }
+
+                _currentHovered = matched;
+                _currentHoveredId = matchedId;
+
+                if (_currentHovered != null)
+                {
+                    CursorArbitrator.SetWorldHoverCursor(CursorOwnerKey, true, _currentHovered.HoverCursorIndex);
+                    WorldHoverMagnet.SetActiveTarget(CursorOwnerKey, _currentHovered.TargetCollider);
+                    try { _currentHovered.OnHoverChanged(true); }
+                    catch (Exception ex) { FrameworkCore.LogError($"[WorldInteractionService] OnHoverChanged(true) error: {ex}"); }
+                }
+                else
+                {
+                    CursorArbitrator.SetWorldHoverCursor(CursorOwnerKey, false);
+                    WorldHoverMagnet.ClearTarget(CursorOwnerKey);
+                }
+            }
+            else if (_currentHovered != null)
+            {
+                CursorArbitrator.SetWorldHoverCursor(CursorOwnerKey, true, _currentHovered.HoverCursorIndex);
+                WorldHoverMagnet.SetActiveTarget(CursorOwnerKey, _currentHovered.TargetCollider);
+            }
+
+            if (_currentHovered != null && Time.unscaledTime >= _cooldownUntil && Time.frameCount > _suppressClicksUntilFrame)
+            {
+                bool leftOrE = Input.GetMouseButtonDown(0)
+                    || (_currentHovered.AllowKeyE && Input.GetKeyDown(KeyCode.E))
+                    || ExpansionInputService.IsWorldInteractDown();
+                bool right = !leftOrE && (Input.GetMouseButtonDown(1) || ExpansionInputService.IsWorldSecondaryDown());
+                if (leftOrE || right)
+                {
+                    _cooldownUntil = Time.unscaledTime + 0.18f;
+                    var target = _currentHovered;
+                    try
+                    {
+                        if (leftOrE) target.OnClick();
+                        else target.OnRightClick();
+                    }
+                    catch (Exception ex)
+                    {
+                        FrameworkCore.LogError($"[WorldInteractionService] Click error: {ex}");
+                    }
+                }
+            }
+        }
+
+        private IWorldInteractable FindBestInteractableHit(int hitCount, out int matchedId)
+        {
             IWorldInteractable matched = null;
-            int matchedId = 0;
+            matchedId = 0;
             float bestTargetDist = float.MaxValue;
             int bestPriority = int.MinValue;
             bool bestIsLayer10 = false;
@@ -313,52 +411,137 @@ namespace BluePrinceFramework.Interaction
                 }
             }
 
-            if (!ReferenceEquals(matched, _currentHovered))
+            return matched;
+        }
+
+        private IWorldInteractable FindBestControllerSphereHit(Camera cam, int hitCount, out int matchedId)
+        {
+            IWorldInteractable matched = null;
+            matchedId = 0;
+            float bestScore = float.MaxValue;
+            Vector3 camPos = cam.transform.position;
+
+            for (int i = 0; i < hitCount; i++)
             {
-                if (_currentHovered != null)
-                {
-                    try { _currentHovered.OnHoverChanged(false); }
-                    catch (Exception ex) { FrameworkCore.LogError($"[WorldInteractionService] OnHoverChanged(false) error: {ex}"); }
-                }
+                var h = _hitBuffer[i];
+                var col = h.collider;
+                if (col == null) continue;
+                int colId = col.GetInstanceID();
 
-                _currentHovered = matched;
-                _currentHoveredId = matchedId;
+                if (!_byColliderId.TryGetValue(colId, out var candidate) || candidate == null)
+                    continue;
+                if (!candidate.CanInteract()) continue;
 
-                if (_currentHovered != null)
+                Vector3 anchor = WorldHoverMagnet.ComputeCursorAnchorPoint(col);
+                float dist = Vector3.Distance(camPos, anchor);
+                if (dist > candidate.MaxDistance) continue;
+
+                if (IsCandidateOccludedFromOrigin(camPos, anchor, dist, col, candidate))
+                    continue;
+
+                float ang = ComputeTargetAngleDeg(cam, col);
+                // Distance + angle weight mirroring ClickableRaycaster.CalculateWeight (smaller = better)
+                float score = ang * 0.45f + dist * 0.65f - candidate.Priority * 0.25f;
+                if (score < bestScore)
                 {
-                    CursorArbitrator.SetWorldHoverCursor(CursorOwnerKey, true, _currentHovered.HoverCursorIndex);
-                    try { _currentHovered.OnHoverChanged(true); }
-                    catch (Exception ex) { FrameworkCore.LogError($"[WorldInteractionService] OnHoverChanged(true) error: {ex}"); }
-                }
-                else
-                {
-                    CursorArbitrator.SetWorldHoverCursor(CursorOwnerKey, false);
+                    bestScore = score;
+                    matched = candidate;
+                    matchedId = colId;
                 }
             }
-            else if (_currentHovered != null)
-            {
-                CursorArbitrator.SetWorldHoverCursor(CursorOwnerKey, true, _currentHovered.HoverCursorIndex);
-            }
+            return matched;
+        }
 
-            if (_currentHovered != null && Time.unscaledTime >= _cooldownUntil && Time.frameCount > _suppressClicksUntilFrame)
+        private IWorldInteractable FindBestControllerConeTarget(Camera cam, float maxAngleDeg, float distSlack, out int matchedId)
+        {
+            IWorldInteractable matched = null;
+            matchedId = 0;
+            float bestScore = float.MaxValue;
+            Vector3 camPos = cam.transform.position;
+            Vector3 camFwd = cam.transform.forward;
+
+            foreach (var kv in _byColliderId)
             {
-                bool leftOrE = Input.GetMouseButtonDown(0) || (_currentHovered.AllowKeyE && Input.GetKeyDown(KeyCode.E));
-                bool right = !leftOrE && Input.GetMouseButtonDown(1);
-                if (leftOrE || right)
+                var candidate = kv.Value;
+                if (candidate == null) continue;
+                var col = candidate.TargetCollider;
+                if (col == null || !candidate.CanInteract()) continue;
+
+                Vector3 anchor = WorldHoverMagnet.ComputeCursorAnchorPoint(col);
+                Vector3 toTarget = anchor - camPos;
+                float dist = toTarget.magnitude;
+                if (dist < 0.05f || dist > candidate.MaxDistance + distSlack) continue;
+
+                float ang = ComputeTargetAngleDeg(cam, col);
+                if (ang > maxAngleDeg) continue;
+
+                if (IsCandidateOccludedFromOrigin(camPos, anchor, dist, col, candidate))
+                    continue;
+
+                float score = ang * 0.50f + dist * 0.60f - candidate.Priority * 0.25f;
+                if (score < bestScore)
                 {
-                    _cooldownUntil = Time.unscaledTime + 0.18f;
-                    var target = _currentHovered;
-                    try
-                    {
-                        if (leftOrE) target.OnClick();
-                        else target.OnRightClick();
-                    }
-                    catch (Exception ex)
-                    {
-                        FrameworkCore.LogError($"[WorldInteractionService] Click error: {ex}");
-                    }
+                    bestScore = score;
+                    matched = candidate;
+                    matchedId = kv.Key;
                 }
             }
+            return matched;
+        }
+
+        private static bool IsStickyTargetStillValid(Camera cam, IWorldInteractable candidate)
+        {
+            if (candidate == null || !candidate.CanInteract()) return false;
+            var col = candidate.TargetCollider;
+            if (col == null) return false;
+
+            Vector3 camPos = cam.transform.position;
+            Vector3 anchor = WorldHoverMagnet.ComputeCursorAnchorPoint(col);
+            float dist = Vector3.Distance(camPos, anchor);
+            if (dist < 0.05f || dist > candidate.MaxDistance + ControllerStickyDistSlack)
+                return false;
+
+            float ang = ComputeTargetAngleDeg(cam, col);
+            if (ang > ControllerStickyReleaseAngleDeg)
+                return false;
+
+            return !IsCandidateOccludedFromOrigin(camPos, anchor, dist, col, candidate);
+        }
+
+        private static float ComputeTargetAngleDeg(Camera cam, Collider col)
+        {
+            if (cam == null || col == null) return 180f;
+            Vector3 camPos = cam.transform.position;
+            Vector3 camFwd = cam.transform.forward;
+            Vector3 anchor = WorldHoverMagnet.ComputeCursorAnchorPoint(col);
+            Vector3 toAnchor = anchor - camPos;
+            float dist = toAnchor.magnitude;
+            if (dist < 0.001f) return 0f;
+
+            float angCenter = Vector3.Angle(camFwd, toAnchor);
+            Vector3 closest = col.ClosestPoint(camPos + camFwd * dist);
+            Vector3 toClosest = closest - camPos;
+            if (toClosest.sqrMagnitude > 0.0001f)
+            {
+                float angClosest = Vector3.Angle(camFwd, toClosest);
+                if (angClosest < angCenter) return angClosest;
+            }
+            return angCenter;
+        }
+
+        private static bool IsCandidateOccludedFromOrigin(Vector3 origin, Vector3 targetPoint, float dist, Collider col, IWorldInteractable candidate)
+        {
+            if (dist <= 0.18f) return false;
+            Vector3 dir = (targetPoint - origin) / dist;
+            if (Physics.Raycast(origin, dir, out var solidHit, dist - candidate.OcclusionTolerance, ~(1 << 2), QueryTriggerInteraction.Ignore))
+            {
+                var ocol = solidHit.collider;
+                if (ocol == null || ocol == col) return false;
+                if (candidate.IgnoreEnclosingSolid && ocol.bounds.Contains(targetPoint)) return false;
+                if (candidate.ShouldIgnoreOccluder(ocol)) return false;
+                return true;
+            }
+            return false;
         }
 
         private void ClearHover()
@@ -371,6 +554,7 @@ namespace BluePrinceFramework.Interaction
                 try { prev.OnHoverChanged(false); } catch { }
             }
             CursorArbitrator.SetWorldHoverCursor(CursorOwnerKey, false);
+            WorldHoverMagnet.ClearTarget(CursorOwnerKey);
         }
     }
 }

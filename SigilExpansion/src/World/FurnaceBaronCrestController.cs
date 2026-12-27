@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Reflection;
+using BluePrinceFramework.Interaction;
+using BluePrinceFramework.UI;
 using BluePrinceRooms;
 using Il2Cpp;
 using Il2CppTMPro;
@@ -210,6 +212,8 @@ namespace BluePrinceExpansion.World
         private Vector3 _drawerOpenLocalPos;
         private bool _playedDrawerScrape;
         private bool _playedQuenchSfx;
+        private bool _panelUsingControllerFocus;
+        private int _panelFocusIndex; // 0..4 = dials, 5 = bottom color button
 
         public static bool IsActiveSequence => _instance != null && _instance._state != State.Idle;
 
@@ -490,7 +494,7 @@ namespace BluePrinceExpansion.World
                     NativeBlueprintUi.SetWorldHoverCursor(HoverKeyholeKey, false);
                     NativeBlueprintUi.SetWorldHoverCursor(HoverPanelKey, false);
 
-                    if (hitCrest && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E)))
+                    if (hitCrest && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E) || ExpansionInputService.IsWorldInteractDown()))
                     {
                         PickupCrestOfMountHolly();
                     }
@@ -514,7 +518,7 @@ namespace BluePrinceExpansion.World
                     NativeBlueprintUi.SetWorldHoverCursor(HoverKeyholeKey, hitKeyhole && holdingKey, KeyCursorIndex);
                     NativeBlueprintUi.SetWorldHoverCursor(HoverPanelKey, false);
 
-                    if (hitKeyhole && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E)))
+                    if (hitKeyhole && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E) || ExpansionInputService.IsWorldInteractDown()))
                     {
                         if (holdingKey)
                             BeginKeyInsertAndOpen();
@@ -529,7 +533,7 @@ namespace BluePrinceExpansion.World
                 NativeBlueprintUi.SetWorldHoverCursor(HoverKeyholeKey, false);
                 NativeBlueprintUi.SetWorldHoverCursor(HoverPanelKey, hitOpenPanel);
 
-                if (hitOpenPanel && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E)))
+                if (hitOpenPanel && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E) || ExpansionInputService.IsWorldInteractDown()))
                 {
                     EnterPanelInspectMode();
                 }
@@ -1434,6 +1438,9 @@ namespace BluePrinceExpansion.World
                 _camTf.rotation = _camTargetRot;
             }
             UnlockMouseForPanel(true);
+            _panelUsingControllerFocus = ExpansionInputService.IsControllerActive();
+            _panelFocusIndex = 0;
+            ExpansionInputService.ResetNavigationRepeat();
             _state = State.PanelInspect;
             _stateElapsed = 0f;
         }
@@ -1549,6 +1556,9 @@ namespace BluePrinceExpansion.World
             {
                 _playedDrawerScrape = false;
                 UnlockMouseForPanel(true);
+                _panelUsingControllerFocus = ExpansionInputService.IsControllerActive();
+                _panelFocusIndex = 0;
+                ExpansionInputService.ResetNavigationRepeat();
                 _state = State.PanelInspect;
                 _stateElapsed = 0f;
             }
@@ -1563,7 +1573,7 @@ namespace BluePrinceExpansion.World
                 return;
             }
 
-            if (Input.GetKeyDown(KeyCode.Escape))
+            if (ExpansionInputService.IsUiCancelDown(allowRightClick: false))
             {
                 ExitPanelInspectMode();
                 return;
@@ -1577,11 +1587,60 @@ namespace BluePrinceExpansion.World
             UpdateInscriptionGlows(dt, cobaltSurge: 0f);
             AnimatePanelMicroFeedback(dt);
 
+            if (ExpansionInputService.DidMouseMoveThisFrame())
+                _panelUsingControllerFocus = false;
+
+            // Controller / keyboard navigation across the 5 dials (0..4) + bottom color button (5).
+            // Left/Right strictly moves focus between dials/button and NEVER rotates the target dial on that frame.
+            Vector2Int nav = ExpansionInputService.GetNavigationPulse(includeKeyboardArrows: true);
+            int ctrlStepDir = 0;
+            if (nav.x != 0)
+            {
+                _panelUsingControllerFocus = true;
+                _panelFocusIndex = (_panelFocusIndex + (nav.x > 0 ? 1 : -1) + 6) % 6;
+                NativeItemFoundShowcase.PlaySoftClickSound();
+            }
+            else
+            {
+                if (nav.y > 0 || ExpansionInputService.IsUiConfirmDown() || ExpansionInputService.IsUseItemDown() || ExpansionInputService.IsShoulderNextDown())
+                    ctrlStepDir = 1;
+                else if (nav.y < 0 || ExpansionInputService.IsUseItem2Down() || ExpansionInputService.IsShoulderPrevDown())
+                    ctrlStepDir = -1;
+
+                if (ctrlStepDir != 0)
+                    _panelUsingControllerFocus = true;
+            }
+
+            if (_panelUsingControllerFocus)
+            {
+                _hoveredDialIndex = _panelFocusIndex < 5 ? _panelFocusIndex : -1;
+                _hoveredButton = (_panelFocusIndex == 5);
+                NativeBlueprintUi.SetGlobalCursorIndex(5);
+
+                if (ctrlStepDir != 0)
+                {
+                    if (_hoveredButton)
+                    {
+                        _buttonColorIndex = (_buttonColorIndex + ctrlStepDir + ButtonColors.Length) % ButtonColors.Length;
+                        _buttonPressPulse = 1f;
+                        ApplyButtonVisuals();
+                        ExpansionAudioService.PlayOneShot2D("Pickup&Clicks77 - BequestClick", 0.62f, 0.86f + _buttonColorIndex * 0.03f, MixerBus.Gameplay);
+                    }
+                    else if (_hoveredDialIndex >= 0 && _hoveredDialIndex < 5)
+                    {
+                        _dialIndices[_hoveredDialIndex] = (_dialIndices[_hoveredDialIndex] + ctrlStepDir + 8) % 8;
+                        _dialSpinPulse[_hoveredDialIndex] = 1f;
+                        ApplyDialUv(_hoveredDialIndex);
+                        ExpansionAudioService.PlayOneShot2D("Pickup&Clicks77 - BequestClick", 0.55f, 1.04f, MixerBus.Gameplay);
+                    }
+                }
+            }
+
             // Live hover feedback (5-POINTER cursor + subtle scale highlight) & click raycast on the 5 dials and bottom button
             bool leftClick = Input.GetMouseButtonDown(0);
             bool rightClick = Input.GetMouseButtonDown(1);
             float now = Time.unscaledTime;
-            bool shouldSweep = leftClick || rightClick || now >= _nextPanelHoverRaycastAt;
+            bool shouldSweep = leftClick || rightClick || (!_panelUsingControllerFocus && now >= _nextPanelHoverRaycastAt);
 
             if (shouldSweep && _cachedMainCam != null)
             {
@@ -1949,6 +2008,7 @@ namespace BluePrinceExpansion.World
 
             // Lock vanilla Escape & Tab menu FSMs so pressing Esc closes this panel WITHOUT opening Pause Menu!
             NativeBlueprintUi.SetVanillaMenuLock(MenuLockOwner, true, blockEscape: true, blockTab: true);
+            ControllerFocusBlocker.SetBlocked(MenuLockOwner, true);
             NativeBlueprintUi.SetGlobalCursorIndex(0);
             if (hideHud) SetHudHidden(true);
         }
@@ -1969,6 +2029,8 @@ namespace BluePrinceExpansion.World
         {
             SetHudHidden(false);
             NativeBlueprintUi.SetVanillaMenuLock(MenuLockOwner, false);
+            ControllerFocusBlocker.SetBlocked(MenuLockOwner, false);
+            _panelUsingControllerFocus = false;
             UnlockMouseForPanel(false);
 
             if (_frozenFps == null || _playerTf == null)
@@ -2017,8 +2079,10 @@ namespace BluePrinceExpansion.World
             if (_state == State.Idle) return;
             _hoveredDialIndex = -1;
             _hoveredButton = false;
+            _panelUsingControllerFocus = false;
             _state = State.Idle;
             NativeBlueprintUi.SetVanillaMenuLock(MenuLockOwner, false);
+            ControllerFocusBlocker.SetBlocked(MenuLockOwner, false);
             if (restoreControl)
                 RestorePlayerAfterSequence();
             else
@@ -2073,6 +2137,9 @@ namespace BluePrinceExpansion.World
             NativeBlueprintUi.SetWorldHoverCursor(HoverKeyholeKey, false);
             NativeBlueprintUi.SetWorldHoverCursor(HoverPanelKey, false);
             NativeBlueprintUi.SetWorldHoverCursor(HoverCrestKey, false);
+            WorldHoverMagnet.ClearTarget(HoverKeyholeKey);
+            WorldHoverMagnet.ClearTarget(HoverPanelKey);
+            WorldHoverMagnet.ClearTarget(HoverCrestKey);
         }
 
         // ====================================================================
@@ -2081,50 +2148,50 @@ namespace BluePrinceExpansion.World
         private static bool IsAimingAtCollider(Camera cam, Collider target, float maxDist, Collider ignoreCollider = null)
         {
             if (cam == null || target == null) return false;
-            if ((cam.transform.position - target.transform.position).sqrMagnitude > (maxDist + 1.2f) * (maxDist + 1.2f))
-                return false;
-
-            var hits = Physics.RaycastAll(cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f)), maxDist, ~0, QueryTriggerInteraction.Collide);
-            if (hits == null || hits.Length == 0) return false;
-
-            float bestTarget = float.MaxValue;
-            float closestSolid = float.MaxValue;
-            for (int i = 0; i < hits.Length; i++)
-            {
-                var c = hits[i].collider;
-                if (c == null || c == ignoreCollider) continue;
-                float d = hits[i].distance;
-                if (c == target) { if (d < bestTarget) bestTarget = d; }
-                else if (!c.isTrigger && d < closestSolid) closestSolid = d;
-            }
-            return bestTarget < float.MaxValue && bestTarget <= closestSolid + 0.18f;
+            return WorldHoverMagnet.IsAimingAtColliderWithGrace(HoverPanelKey, cam, target, maxDist, ignoreCollider);
         }
 
         private static bool IsAimingAtTarget(Camera cam, Transform targetRoot, float maxDist, Collider ignoreCollider = null)
         {
             if (cam == null || targetRoot == null) return false;
-            if ((cam.transform.position - targetRoot.position).sqrMagnitude > (maxDist + 1.2f) * (maxDist + 1.2f))
+            if ((cam.transform.position - targetRoot.position).sqrMagnitude > (maxDist + 1.5f) * (maxDist + 1.5f))
                 return false;
 
-            var hits = Physics.RaycastAll(cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f)), maxDist, ~0, QueryTriggerInteraction.Collide);
-            if (hits == null || hits.Length == 0) return false;
-
-            float bestTarget = float.MaxValue;
-            float closestSolid = float.MaxValue;
-            for (int i = 0; i < hits.Length; i++)
+            var ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+            var hits = Physics.RaycastAll(ray, maxDist, ~0, QueryTriggerInteraction.Collide);
+            for (int pass = 0; pass < 2; pass++)
             {
-                var c = hits[i].collider;
-                if (c == null || c == ignoreCollider) continue;
-                float d = hits[i].distance;
-                bool match = false;
-                for (var t = c.transform; t != null; t = t.parent)
+                if (pass == 1)
                 {
-                    if (t == targetRoot) { match = true; break; }
+                    if (!ExpansionInputService.IsControllerActive()) break;
+                    hits = Physics.SphereCastAll(ray, 0.22f, maxDist, ~0, QueryTriggerInteraction.Collide);
                 }
-                if (match) { if (d < bestTarget) bestTarget = d; }
-                else if (!c.isTrigger && d < closestSolid) closestSolid = d;
+                if (hits == null || hits.Length == 0) continue;
+
+                float bestTarget = float.MaxValue;
+                float closestSolid = float.MaxValue;
+                Collider matchedCol = null;
+                for (int i = 0; i < hits.Length; i++)
+                {
+                    var c = hits[i].collider;
+                    if (c == null || c == ignoreCollider) continue;
+                    float d = hits[i].distance;
+                    bool match = false;
+                    for (var t = c.transform; t != null; t = t.parent)
+                    {
+                        if (t == targetRoot) { match = true; break; }
+                    }
+                    if (match) { if (d < bestTarget) { bestTarget = d; matchedCol = c; } }
+                    else if (!c.isTrigger && d < closestSolid) closestSolid = d;
+                }
+                if (bestTarget < float.MaxValue && bestTarget <= closestSolid + 0.18f)
+                {
+                    WorldHoverMagnet.SetActiveTarget(HoverCrestKey, matchedCol != null ? matchedCol.gameObject : targetRoot.gameObject, targetRoot.position, matchedCol);
+                    return true;
+                }
             }
-            return bestTarget < float.MaxValue && bestTarget <= closestSolid + 0.18f;
+            WorldHoverMagnet.ClearTarget(HoverCrestKey);
+            return false;
         }
 
         private static void EnsureTexturesAndFont()

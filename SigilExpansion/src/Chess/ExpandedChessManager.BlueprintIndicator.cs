@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
 using BluePrinceExpansion.World;
+using BluePrinceFramework.Interaction;
+using BluePrinceFramework.UI;
 using BluePrinceRooms;
 using Il2Cpp;
+using Il2CppBluePrince.Inputs;
 using Il2CppTMPro;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -43,6 +46,7 @@ namespace BluePrinceExpansion.Chess
             public string TrialId;
             public GameObject ContainerGo;
             public BoxCollider HitCollider;
+            public ControllerSelectable Selectable;
             public MeshRenderer IconRenderer;
             public TMP_Text TitleTmp;
             public GameObject HighlightGo;
@@ -149,8 +153,10 @@ namespace BluePrinceExpansion.Chess
             var uiCam = NativeBlueprintUi.UiCamera;
             if (uiCam == null) return;
 
+            bool ctrlSel = BlueprintSelectorBridge.IsSelected(slot.Selectable);
             Ray ray = uiCam.ScreenPointToRay(Input.mousePosition);
-            bool hit = slot.HitCollider.enabled && slot.HitCollider.Raycast(ray, out _, 100f);
+            bool mouseHit = slot.HitCollider.enabled && slot.HitCollider.Raycast(ray, out _, 100f);
+            bool hit = ctrlSel || mouseHit;
 
             if (hit != _bpRedChessHovered)
             {
@@ -159,7 +165,7 @@ namespace BluePrinceExpansion.Chess
                 NativeBlueprintUi.SetBlueprintHoverCursor(RedChessBpHoverKey, hit);
             }
 
-            if (hit && Input.GetMouseButtonDown(0))
+            if ((mouseHit && Input.GetMouseButtonDown(0)) || (ctrlSel && ExpansionInputService.IsUiConfirmDown()))
             {
                 ClearRedChessBlueprintHover();
                 NativeItemFoundShowcase.PlaySoftClickSound();
@@ -270,11 +276,13 @@ namespace BluePrinceExpansion.Chess
             if (hlGo != null)
                 hlGo.SetActive(false);
 
+            var sel = BlueprintSelectorBridge.EnsureRegistered(pieceTf.gameObject, new Vector3(1.5f, 0.7f, 0.5f));
             _bpRedChessSlots[trialId] = new BlueprintRedChessSlot
             {
                 TrialId = trialId,
                 ContainerGo = pieceTf.gameObject,
                 HitCollider = col,
+                Selectable = sel,
                 IconRenderer = iconMr,
                 TitleTmp = titleTmp,
                 HighlightGo = hlGo

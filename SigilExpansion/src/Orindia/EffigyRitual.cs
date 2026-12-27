@@ -149,8 +149,8 @@ namespace BluePrinceExpansion.Orindia
                 bool hoveringAltar = IsAimingAtAltar();
                 NativeBlueprintUi.SetWorldHoverCursor(AltarHoverKey, hoveringAltar);
 
-                // 5. Interaction inside Effigy Chamber (left-click or [E] while aiming at altar)
-                bool triggered = hoveringAltar && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E));
+                // 5. Interaction inside Effigy Chamber (left-click, [E], or controller Interact while aiming at altar)
+                bool triggered = hoveringAltar && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E) || BluePrinceFramework.Interaction.ExpansionInputService.IsWorldInteractDown());
                 if (!triggered) return;
 
                 NativeBlueprintUi.SetWorldHoverCursor(AltarHoverKey, false);

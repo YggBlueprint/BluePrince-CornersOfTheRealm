@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using BluePrinceExpansion.World;
+using BluePrinceFramework.Interaction;
 using Il2Cpp;
 using Il2CppTMPro;
 using UnityEngine;
@@ -390,20 +391,50 @@ namespace BluePrinceExpansion.Chess
             if (Time.frameCount == _openedFrame)
                 return;
 
-            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1) ||
-                (_openedFromBlueprint && Input.GetKeyDown(KeyCode.Tab)))
+            if (ExpansionInputService.IsUiCancelDown() ||
+                (_openedFromBlueprint && ExpansionInputService.IsBlueprintToggleDown()))
             {
                 NativeItemFoundShowcase.PlaySoftClickSound();
                 Close(invokeDecline: true);
                 return;
             }
 
-            int hitBtn = HitTestPopupButton();
-            if (hitBtn != _hoveredButton)
+            // Controller / keyboard Left-Right navigation between YES (1) and NO / CLOSE (2)
+            Vector2Int nav = ExpansionInputService.GetNavigationPulse(includeKeyboardArrows: true);
+            if (_hoveredButton == 0 && ExpansionInputService.IsControllerActive())
             {
-                _hoveredButton = hitBtn;
-                if (_yesTmp != null) _yesTmp.color = hitBtn == 1 ? HoverRedTextColor : Color.white;
-                if (_noTmp != null) _noTmp.color = hitBtn == 2 ? HoverRedTextColor : Color.white;
+                _hoveredButton = _isBoundMode ? 2 : 1;
+                if (_yesTmp != null) _yesTmp.color = _hoveredButton == 1 ? HoverRedTextColor : Color.white;
+                if (_noTmp != null) _noTmp.color = _hoveredButton == 2 ? HoverRedTextColor : Color.white;
+            }
+
+            if (nav.x != 0 || nav.y != 0)
+            {
+                int nextBtn = _isBoundMode ? 2 : (nav.x < 0 ? 1 : (nav.x > 0 ? 2 : (_hoveredButton == 1 ? 2 : 1)));
+                if (nextBtn != _hoveredButton)
+                {
+                    _hoveredButton = nextBtn;
+                    if (_yesTmp != null) _yesTmp.color = _hoveredButton == 1 ? HoverRedTextColor : Color.white;
+                    if (_noTmp != null) _noTmp.color = _hoveredButton == 2 ? HoverRedTextColor : Color.white;
+                }
+            }
+
+            if (ExpansionInputService.IsUiConfirmOrKeyboardEnterDown())
+            {
+                int chosen = _isBoundMode ? 2 : (_hoveredButton != 0 ? _hoveredButton : 1);
+                TriggerButton(chosen);
+                return;
+            }
+
+            int hitBtn = HitTestPopupButton();
+            if (ExpansionInputService.DidMouseMoveThisFrame() || hitBtn != 0)
+            {
+                if (hitBtn != _hoveredButton && (hitBtn != 0 || !ExpansionInputService.IsControllerActive()))
+                {
+                    _hoveredButton = hitBtn;
+                    if (_yesTmp != null) _yesTmp.color = hitBtn == 1 ? HoverRedTextColor : Color.white;
+                    if (_noTmp != null) _noTmp.color = hitBtn == 2 ? HoverRedTextColor : Color.white;
+                }
             }
 
             if (Input.GetMouseButtonDown(0))

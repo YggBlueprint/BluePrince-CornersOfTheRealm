@@ -2,8 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using BluePrinceFramework.Interaction;
+using BluePrinceFramework.UI;
 using BluePrinceRooms;
 using Il2Cpp;
+using Il2CppBluePrince.Inputs;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -57,6 +60,7 @@ namespace BluePrinceExpansion.World
             public Transform Root;
             public MeshRenderer Renderer;
             public GameObject HighlightGo;
+            public ControllerSelectable Selectable;
         }
 
         private static readonly Dictionary<string, ItemEntry> Entries = new Dictionary<string, ItemEntry>(StringComparer.OrdinalIgnoreCase);
@@ -222,15 +226,28 @@ namespace BluePrinceExpansion.World
                     return;
                 }
 
-                ItemEntry hovered = HitTestHoveredCustomItem(new Vector2(Input.mousePosition.x, Input.mousePosition.y), out GameObject hoveredHighlight);
+                ItemEntry mouseHovered = HitTestHoveredCustomItem(
+                    new Vector2(Input.mousePosition.x, Input.mousePosition.y),
+                    out GameObject mouseHighlight,
+                    out ItemEntry ctrlHovered,
+                    out GameObject ctrlHighlight);
+
+                ItemEntry hovered = mouseHovered ?? ctrlHovered;
+                GameObject hoveredHighlight = mouseHovered != null ? mouseHighlight : ctrlHighlight;
                 SetHoveredHighlight(hoveredHighlight);
                 NativeBlueprintUi.SetBlueprintHoverCursor(HoverCursorKey, hovered != null);
 
-                if (hovered != null && Input.GetMouseButtonDown(0))
+                ItemEntry toOpen = null;
+                if (mouseHovered != null && Input.GetMouseButtonDown(0))
+                    toOpen = mouseHovered;
+                else if (ctrlHovered != null && ExpansionInputService.IsUiConfirmDown())
+                    toOpen = ctrlHovered;
+
+                if (toOpen != null)
                 {
                     SetHoveredHighlight(null);
                     NativeItemFoundShowcase.PlaySoftClickSound();
-                    OpenItemInspectModal(hovered);
+                    OpenItemInspectModal(toOpen);
                 }
             }
             catch (Exception ex)
@@ -525,12 +542,14 @@ namespace BluePrinceExpansion.World
 
                 var mr = ch.GetComponent<MeshRenderer>();
                 var hl = ch.Find("Highlight_selector_room");
+                var sel = BlueprintSelectorBridge.EnsureRegistered(ch.gameObject, new Vector3(0.7f, 0.7f, 0.3f));
                 _spawnedHandles.Add(new SpawnedIconHandle
                 {
                     Entry = entry,
                     Root = ch,
                     Renderer = mr,
-                    HighlightGo = hl != null ? hl.gameObject : null
+                    HighlightGo = hl != null ? hl.gameObject : null,
+                    Selectable = sel
                 });
             }
         }
@@ -579,9 +598,15 @@ namespace BluePrinceExpansion.World
             return true;
         }
 
-        private static ItemEntry HitTestHoveredCustomItem(Vector2 mouseScreenPx, out GameObject highlightGo)
+        private static ItemEntry HitTestHoveredCustomItem(
+            Vector2 mouseScreenPx,
+            out GameObject mouseHighlightGo,
+            out ItemEntry ctrlEntry,
+            out GameObject ctrlHighlightGo)
         {
-            highlightGo = null;
+            mouseHighlightGo = null;
+            ctrlEntry = null;
+            ctrlHighlightGo = null;
             bool needRefresh = _spawnedHandles.Count == 0;
             if (!needRefresh)
             {
@@ -592,6 +617,18 @@ namespace BluePrinceExpansion.World
             }
             RefreshSpawnedHandlesIfNeeded(force: needRefresh);
             if (_spawnedHandles.Count == 0) return null;
+
+            for (int i = 0; i < _spawnedHandles.Count; i++)
+            {
+                var h = _spawnedHandles[i];
+                if (h.Entry == null || !h.Entry.Owned || h.Selectable == null) continue;
+                if (BlueprintSelectorBridge.IsSelected(h.Selectable))
+                {
+                    ctrlEntry = h.Entry;
+                    ctrlHighlightGo = h.HighlightGo;
+                    break;
+                }
+            }
 
             if (_cachedUiCam == null)
                 _cachedUiCam = NativeBlueprintUi.GetCameraForLayer(10) ?? NativeBlueprintUi.UiCamera;
@@ -611,7 +648,7 @@ namespace BluePrinceExpansion.World
                 {
                     bestDistSq = dSq;
                     bestEntry = h.Entry;
-                    highlightGo = h.HighlightGo;
+                    mouseHighlightGo = h.HighlightGo;
                 }
             }
             return bestEntry;
@@ -647,7 +684,7 @@ namespace BluePrinceExpansion.World
                 if (h.Entry != null && string.Equals(h.Entry.Id, itemId, StringComparison.OrdinalIgnoreCase) &&
                     TryComputeIconScreenRect(h, _cachedUiCam, out Rect r))
                 {
-                    ItemEntry hit = HitTestHoveredCustomItem(r.center, out GameObject hl);
+                    ItemEntry hit = HitTestHoveredCustomItem(r.center, out GameObject hl, out _, out _);
                     if (hit == null) return false;
                     SetHoveredHighlight(hl);
                     OpenItemInspectModal(hit);

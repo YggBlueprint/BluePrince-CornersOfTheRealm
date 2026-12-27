@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using BluePrinceFramework.Interaction;
+using BluePrinceFramework.UI;
 using BluePrinceRooms;
 using Il2Cpp;
 using Il2CppTMPro;
@@ -60,6 +62,9 @@ namespace BluePrinceExpansion.World
         private static readonly Dictionary<string, GameObject> _virtualAnchors = new Dictionary<string, GameObject>(StringComparer.Ordinal);
         private static readonly Dictionary<string, EmbeddedFloorplanBinding> _embeddedFloorplans = new Dictionary<string, EmbeddedFloorplanBinding>(StringComparer.Ordinal);
         private static readonly Dictionary<int, Texture2D> _paperTintTextures = new Dictionary<int, Texture2D>();
+        private static readonly Dictionary<string, (TMP_FontAsset Font, Material Mat)> _fontCache =
+            new Dictionary<string, (TMP_FontAsset, Material)>(StringComparer.OrdinalIgnoreCase);
+        private static int _fontCacheDocsRootId;
 
         private static EmbeddedFloorplanBinding _activeFloorplanBinding;
         private static bool _embeddedCardHovered;
@@ -118,6 +123,7 @@ namespace BluePrinceExpansion.World
             _embeddedMenuOpenedFrame = -1;
             _embeddedPageEnteredFrame = -1;
             _embeddedPageWasActive = false;
+            ControllerFocusBlocker.SetBlocked("NativeDocs.EmbeddedFloorplanMenu", false);
             if (_virtualAnchorRoot != null)
             {
                 Object.Destroy(_virtualAnchorRoot);
@@ -125,6 +131,8 @@ namespace BluePrinceExpansion.World
             }
             _pendingVirtualDocName = null;
             _pendingVirtualDocAt = 0f;
+            _fontCache.Clear();
+            _fontCacheDocsRootId = 0;
         }
 
         // --------------------------------------------------------------------
@@ -246,6 +254,7 @@ namespace BluePrinceExpansion.World
             Color? paperTint = null,
             Color? envelopeTint = null,
             Color? inkColor = null,
+            string[] pageFontHints = null,
             [CallerFilePath] string callerFile = null,
             [CallerMemberName] string callerMember = null)
         {
@@ -293,7 +302,7 @@ namespace BluePrinceExpansion.World
             var envTf = docGo.transform.Find("Envelope");
             if (!string.IsNullOrWhiteSpace(envelopeCoverText) && envTf != null)
             {
-                envelopeGo = SanitizeEnvelopePage(envTf.gameObject, envelopeCoverText, hideEnvelopeStamp, envelopeTint ?? paperTint, inkColor);
+                envelopeGo = SanitizeEnvelopePage(envTf.gameObject, envelopeCoverText, hideEnvelopeStamp, envelopeTint ?? paperTint, inkColor, customFont, customFontMat);
             }
             else
             {
@@ -353,13 +362,29 @@ namespace BluePrinceExpansion.World
                     var tmp = textTf.GetComponent<TextMeshPro>();
                     if (tmp != null)
                     {
-                        if (customFont != null && customFontMat != null)
+                        TMP_FontAsset pageFont = customFont;
+                        Material pageFontMat = customFontMat;
+                        if (pageFontHints != null && i < pageFontHints.Length && !string.IsNullOrWhiteSpace(pageFontHints[i]))
                         {
-                            tmp.font = customFont;
-                            tmp.fontSharedMaterial = customFontMat;
+                            if (TryFindNativeDocumentFont(docsRoot, pageFontHints[i], out var pf, out var pm))
+                            {
+                                pageFont = pf;
+                                pageFontMat = pm;
+                            }
+                        }
+                        if (pageFont != null && pageFontMat != null)
+                        {
+                            tmp.font = pageFont;
+                            tmp.fontSharedMaterial = pageFontMat;
                         }
                         if (Math.Abs(fontSizeScale - 1.0f) > 0.01f)
-                            tmp.fontSize *= fontSizeScale;
+                        {
+                            // ENTRANCE LETTER's template TextMeshPro has enableAutoSizing=true with min=3.4 / max=3.45,
+                            // which silently clamped tmp.fontSize back up to 3.4 whenever fontSizeScale < 1.0!
+                            float effectiveBase = (tmp.enableAutoSizing && tmp.fontSizeMin > 0.1f) ? tmp.fontSizeMin : tmp.fontSize;
+                            tmp.enableAutoSizing = false;
+                            tmp.fontSize = effectiveBase * fontSizeScale;
+                        }
 
                         // When no Mt Holly Letterhead is shown on Page 1, nudge text slightly upward to use the top margin cleanly
                         if (i == 0 && !includeLetterheadOnPage1)
@@ -2208,7 +2233,9 @@ namespace BluePrinceExpansion.World
             string coverText,
             bool hideStamp,
             Color? paperTint = null,
-            Color? inkColor = null)
+            Color? inkColor = null,
+            TMP_FontAsset customFont = null,
+            Material customFontMat = null)
         {
             if (envGo == null) return null;
             envGo.SetActive(false);
@@ -2252,6 +2279,11 @@ namespace BluePrinceExpansion.World
             {
                 var tmp = tmps[i];
                 if (tmp == null) continue;
+                if (customFont != null && customFontMat != null)
+                {
+                    tmp.font = customFont;
+                    tmp.fontSharedMaterial = customFontMat;
+                }
                 if (inkColor.HasValue)
                     tmp.color = inkColor.Value;
                 tmp.text = SanitizeGlyphsForFont(coverText, tmp.font);
@@ -2335,44 +2367,136 @@ namespace BluePrinceExpansion.World
             return tex;
         }
 
+        private static string[] ResolveFontNeedles(string hint)
+        {
+            string key = hint.Trim().ToLowerInvariant();
+            switch (key)
+            {
+                // Canonical character handwriting presets (see CornersOfTheRealm/docs/character-fonts-kb.md)
+                case "herbert":
+                case "sinclair":
+                    return new[] { "Formosa - herbert", "Formosa" };
+                case "auravei":
+                    return new[] { "HandGem SDF - GENERIC fancy", "HandGem" };
+                case "mary":
+                case "marion":
+                    return new[] { "HandROTE SDF - marion", "HandROTE" };
+                case "clara":
+                    // Hand Script tiny is the identical Margo Script typeface (512x512 atlas) with full 96 ASCII glyphs (', ", :, ;)
+                    return new[] { "Hand Script tiny", "Hand Script SDF - clara", "Hand Script" };
+                case "babbage":
+                case "anne":
+                    return new[] { "HandSLANT SDF - babbage", "HandSLANT" };
+                case "denny":
+                case "revane":
+                    return new[] { "HandSloppy SDF - Denny", "HandSloppy" };
+                case "caleb":
+                case "paul_withers":
+                case "philip":
+                    return new[] { "HandFLARE SDF - Caleb", "HandFLARE" };
+                case "daniel":
+                    return new[] { "HandAssistant SDF - DANIEL", "HandAssistant" };
+                case "simon":
+                case "worth_laude":
+                    return new[] { "Handdraft SDF -  Simon P", "Handdraft" };
+                case "nogula":
+                    return new[] { "HandAVG SDF - nogula", "HandAVG" };
+                case "kimberly":
+                    return new[] { "Hand_Soft SDF - Kimberly", "Hand_Soft" };
+                case "bridgette":
+                case "lowry":
+                    return new[] { "HandCURSE SDF - bridgette", "HandCURSE" };
+                case "peterson":
+                case "hartley":
+                    return new[] { "HandSigning SDF - Mrs", "HandSigning" };
+                case "margle":
+                case "generic_hand":
+                    return new[] { "HandCAVE SDF - GENERIC", "HandCAVE" };
+                case "child_herbie":
+                    return new[] { "Grandpa-child- Herbie", "Grandpa-child" };
+                case "child_nonna":
+                    return new[] { "Nonna-child-SDF", "Nonna-child" };
+
+                // Medium / role presets
+                case "typewriter_sinclair":
+                    return new[] { "TypeMessy - sinclair", "TypeMessy" };
+                case "typewriter_neat":
+                    return new[] { "TypeNeat SDF", "TypeNeat", "TypeMessy - sinclair" };
+                case "typewriter":
+                case "typewriter_estate":
+                    return new[] { "LD-remington SDF", "LD-remington", "TypeNeat SDF", "TypeMessy" };
+                case "book":
+                case "printed":
+                case "randolph":
+                    return new[] { "1820modern SDF", "1820modern", "TypeNeat SDF", "LD-remington" };
+                case "architect":
+                    return new[] { "DarchitechtFALLBACK", "TypeNeat SDF", "LD-remington" };
+                case "handwritten":
+                    // Generic fallback when no character is specified (avoid stealing Mary's signature HandROTE)
+                    return new[] { "HandCAVE SDF - GENERIC", "HandAVG SDF - nogula", "Formosa - herbert", "HandROTE SDF - marion" };
+                default:
+                    return new[] { hint };
+            }
+        }
+
         private static bool TryFindNativeDocumentFont(Transform docsRoot, string hint, out TMP_FontAsset font, out Material mat)
         {
             font = null;
             mat = null;
             if (docsRoot == null || string.IsNullOrWhiteSpace(hint)) return false;
 
-            // Ordered fallback chains for native vanilla Blue Prince SDF document fonts (all checked for mixed-case glyphs!)
-            string[] needles;
-            if (string.Equals(hint, "handwritten", StringComparison.OrdinalIgnoreCase))
-                needles = new[] { "HandROTE", "Hand Script", "Formosa", "Grandpa-child" };
-            else if (string.Equals(hint, "typewriter", StringComparison.OrdinalIgnoreCase))
-                needles = new[] { "LD-remington", "TypeMessy" };
-            else if (string.Equals(hint, "book", StringComparison.OrdinalIgnoreCase))
-                needles = new[] { "Margo Serif", "1820modern", "LD-remington" };
-            else if (string.Equals(hint, "architect", StringComparison.OrdinalIgnoreCase))
-                needles = new[] { "Handdraft", "dArchitect", "LD-remington" };
-            else
-                needles = new[] { hint };
+            int rootId = docsRoot.GetInstanceID();
+            if (_fontCacheDocsRootId != rootId)
+            {
+                _fontCache.Clear();
+                _fontCacheDocsRootId = rootId;
+            }
 
+            if (_fontCache.TryGetValue(hint, out var cached) && cached.Font != null && cached.Mat != null)
+            {
+                font = cached.Font;
+                mat = cached.Mat;
+                return true;
+            }
+
+            string[] needles = ResolveFontNeedles(hint);
             var allTmps = docsRoot.GetComponentsInChildren<TextMeshPro>(true);
             for (int n = 0; n < needles.Length; n++)
             {
                 string needle = needles[n];
+                // Pass 1: Match TMP_FontAsset.name first (handles mismatched material names like Hand_Soft -> HandFUN, HandAssistant -> HandGeneric)
                 for (int i = 0; i < allTmps.Length; i++)
                 {
                     var t = allTmps[i];
                     if (t == null || t.font == null || t.fontSharedMaterial == null) continue;
                     string fn = t.font.name ?? "";
-                    string mn = t.fontSharedMaterial.name ?? "";
-                    if (fn.IndexOf(needle, StringComparison.OrdinalIgnoreCase) < 0 &&
-                        mn.IndexOf(needle, StringComparison.OrdinalIgnoreCase) < 0)
+                    if (fn.IndexOf(needle, StringComparison.OrdinalIgnoreCase) < 0)
                         continue;
 
                     if (HasMixedCaseGlyphs(t.font))
                     {
                         font = t.font;
                         mat = t.fontSharedMaterial;
-                        ExpansionCore.DebugInfo($"[NativeDocs] Cloned native document font '{fn}' (mat='{mn}') for hint '{hint}'.");
+                        _fontCache[hint] = (font, mat);
+                        ExpansionCore.DebugInfo($"[NativeDocs] Cloned native document font '{fn}' (mat='{mat.name}') for hint '{hint}'.");
+                        return true;
+                    }
+                }
+                // Pass 2: Fallback match on fontSharedMaterial.name for raw material hints
+                for (int i = 0; i < allTmps.Length; i++)
+                {
+                    var t = allTmps[i];
+                    if (t == null || t.font == null || t.fontSharedMaterial == null) continue;
+                    string mn = t.fontSharedMaterial.name ?? "";
+                    if (mn.IndexOf(needle, StringComparison.OrdinalIgnoreCase) < 0)
+                        continue;
+
+                    if (HasMixedCaseGlyphs(t.font))
+                    {
+                        font = t.font;
+                        mat = t.fontSharedMaterial;
+                        _fontCache[hint] = (font, mat);
+                        ExpansionCore.DebugInfo($"[NativeDocs] Cloned native document font '{t.font.name}' (mat='{mn}') for hint '{hint}'.");
                         return true;
                     }
                 }
@@ -2656,9 +2780,32 @@ namespace BluePrinceExpansion.World
                 if (Time.frameCount == _embeddedMenuOpenedFrame)
                     return;
 
-                if (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1))
+                if (ExpansionInputService.IsUiCancelDown())
                 {
                     HandleEmbeddedFloorplanChoice(b, accept: false);
+                    return;
+                }
+
+                Vector2Int nav = ExpansionInputService.GetNavigationPulse(includeKeyboardArrows: true);
+                if (nav.x != 0 || nav.y != 0)
+                {
+                    int nextBtn = nav.x < 0 ? 1 : (nav.x > 0 ? 2 : (_embeddedMenuHoveredBtn == 1 ? 2 : 1));
+                    if (nextBtn != _embeddedMenuHoveredBtn)
+                    {
+                        _embeddedMenuHoveredBtn = nextBtn;
+                        ApplyEmbeddedMenuHoverVisuals(b, _embeddedMenuHoveredBtn);
+                    }
+                }
+                else if (_embeddedMenuHoveredBtn == 0 && ExpansionInputService.IsControllerActive())
+                {
+                    _embeddedMenuHoveredBtn = 1;
+                    ApplyEmbeddedMenuHoverVisuals(b, 1);
+                }
+
+                if (ExpansionInputService.IsUiConfirmOrKeyboardEnterDown())
+                {
+                    int chosen = _embeddedMenuHoveredBtn != 0 ? _embeddedMenuHoveredBtn : 1;
+                    HandleEmbeddedFloorplanChoice(b, accept: chosen == 1);
                     return;
                 }
 
@@ -2669,11 +2816,14 @@ namespace BluePrinceExpansion.World
                 else if (b.NoCol != null && b.NoCol.enabled && b.NoCol.Raycast(ray, out _, 30f))
                     hitBtn = 2;
 
-                if (hitBtn != _embeddedMenuHoveredBtn)
+                if (ExpansionInputService.DidMouseMoveThisFrame() || hitBtn != 0)
                 {
-                    _embeddedMenuHoveredBtn = hitBtn;
-                    ApplyEmbeddedMenuHoverVisuals(b, hitBtn);
-                    NativeBlueprintUi.SetGlobalCursorIndex(hitBtn != 0 ? BluePrinceFramework.UI.CursorArbitrator.CursorWorldHand : BluePrinceFramework.UI.CursorArbitrator.CursorMenuArrow);
+                    if (hitBtn != _embeddedMenuHoveredBtn && (hitBtn != 0 || !ExpansionInputService.IsControllerActive()))
+                    {
+                        _embeddedMenuHoveredBtn = hitBtn;
+                        ApplyEmbeddedMenuHoverVisuals(b, hitBtn);
+                        NativeBlueprintUi.SetGlobalCursorIndex(hitBtn != 0 ? BluePrinceFramework.UI.CursorArbitrator.CursorWorldHand : BluePrinceFramework.UI.CursorArbitrator.CursorMenuArrow);
+                    }
                 }
 
                 if (hitBtn != 0 && Input.GetMouseButtonDown(0))
@@ -2690,8 +2840,9 @@ namespace BluePrinceExpansion.World
                 return;
             }
 
+            bool ctrlOnCard = ExpansionInputService.IsControllerActive();
             Ray cardRay = uiCam.ScreenPointToRay(Input.mousePosition);
-            bool hoverCard = b.CardCol.Raycast(cardRay, out _, 30f);
+            bool hoverCard = ctrlOnCard || b.CardCol.Raycast(cardRay, out _, 30f);
 
             if (hoverCard != _embeddedCardHovered)
             {
@@ -2701,7 +2852,7 @@ namespace BluePrinceExpansion.World
                 NativeBlueprintUi.SetGlobalCursorIndex(hoverCard ? 3 : 1);
             }
 
-            if (hoverCard && Input.GetMouseButtonDown(0))
+            if ((hoverCard && !ctrlOnCard && Input.GetMouseButtonDown(0)) || (ctrlOnCard && ExpansionInputService.IsUiConfirmDown()))
             {
                 OpenEmbeddedFloorplanMenu(b);
             }
@@ -2711,12 +2862,14 @@ namespace BluePrinceExpansion.World
         {
             if (b == null || b.MenuGo == null) return;
             _embeddedCardHovered = false;
-            _embeddedMenuHoveredBtn = 0;
+            _embeddedMenuHoveredBtn = ExpansionInputService.IsControllerActive() ? 1 : 0;
             _embeddedMenuOpenedFrame = Time.frameCount;
+            ControllerFocusBlocker.SetBlocked("NativeDocs.EmbeddedFloorplanMenu", true);
+            ExpansionInputService.ResetNavigationRepeat();
             if (b.CardGo != null) b.CardGo.transform.localScale = b.CardBaseScale;
             if (b.FlipClickCol != null) b.FlipClickCol.enabled = false;
             if (b.ExitClickCol != null) b.ExitClickCol.enabled = false;
-            ApplyEmbeddedMenuHoverVisuals(b, 0);
+            ApplyEmbeddedMenuHoverVisuals(b, _embeddedMenuHoveredBtn);
             b.MenuGo.SetActive(true);
             NativeBlueprintUi.SetGlobalCursorIndex(1);
             ExpansionAudioService.PlayOneShot2D("Paper (MAP) Unroll 1", 0.65f, 1.0f, MixerBus.Gameplay);
@@ -2728,6 +2881,7 @@ namespace BluePrinceExpansion.World
             if (b == null) return;
 
             if (b.MenuGo != null) b.MenuGo.SetActive(false);
+            ControllerFocusBlocker.SetBlocked("NativeDocs.EmbeddedFloorplanMenu", false);
             ApplyEmbeddedMenuHoverVisuals(b, 0);
             _embeddedCardHovered = false;
             _embeddedMenuHoveredBtn = 0;

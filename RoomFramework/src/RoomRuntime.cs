@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using Il2Cpp;
 using Il2CppInterop.Runtime.Attributes;
@@ -50,6 +51,7 @@ namespace BluePrinceRooms
         private readonly HashSet<int> _grouped = new HashSet<int>();
         private readonly HashSet<int> _doorsSynced = new HashSet<int>();
         private readonly HashSet<(int, EffectSpec)> _onceExecuted = new HashSet<(int, EffectSpec)>();
+        private static readonly Dictionary<EffectSpec, Vector3?> _parsedCursorAnchors = new Dictionary<EffectSpec, Vector3?>();
 
         internal bool WasEntered(Transform roomTf)
         {
@@ -482,6 +484,34 @@ namespace BluePrinceRooms
         }
 
         [HideFromIl2Cpp]
+        private static bool TryResolveEffectCursorAnchor(EffectSpec e, Transform instance, out Vector3 worldAnchor)
+        {
+            worldAnchor = Vector3.zero;
+            if (e == null || instance == null) return false;
+
+            if (!_parsedCursorAnchors.TryGetValue(e, out Vector3? localAnchor))
+            {
+                localAnchor = null;
+                if (e.Args != null && e.Args.TryGetValue("cursorAnchor", out string raw) && !string.IsNullOrWhiteSpace(raw))
+                {
+                    var parts = raw.Split(',');
+                    if (parts.Length >= 3 &&
+                        float.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float ax) &&
+                        float.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float ay) &&
+                        float.TryParse(parts[2].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float az))
+                    {
+                        localAnchor = new Vector3(ax, ay, az);
+                    }
+                }
+                _parsedCursorAnchors[e] = localAnchor;
+            }
+
+            if (!localAnchor.HasValue) return false;
+            worldAnchor = instance.TransformPoint(localAnchor.Value);
+            return true;
+        }
+
+        [HideFromIl2Cpp]
         private void ClearCustomHoverCursor()
         {
             if (!_hoveringCustomInteractive) return;
@@ -535,18 +565,28 @@ namespace BluePrinceRooms
 
             var cam = Camera.main;
             List<EffectSpec> matched = null;
-            if (cam != null && Physics.Raycast(cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f)), out var hit, 3.0f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+            Collider matchedCol = null;
+            if (cam != null)
             {
-                foreach (var e in effects)
+                var ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+                bool hasHit = Physics.Raycast(ray, out var hit, 3.0f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                if (!hasHit && BluePrinceFramework.Interaction.ExpansionInputService.IsControllerActive())
+                    hasHit = Physics.SphereCast(ray, 0.22f, out hit, 3.0f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+
+                if (hasHit)
                 {
-                    if (!IsClickEffectAvailable(e, room, instance)) continue;
-                    for (var t = hit.transform; t != null && t != instance.parent; t = t.parent)
+                    foreach (var e in effects)
                     {
-                        if (t.name == e.Object || t.name == ObjModelLoader.CustomPrefix + e.Object || t.name == ObjModelLoader.CustomPrefix + e.Object + " Collider")
+                        if (!IsClickEffectAvailable(e, room, instance)) continue;
+                        for (var t = hit.transform; t != null && t != instance.parent; t = t.parent)
                         {
-                            matched ??= new List<EffectSpec>(2);
-                            matched.Add(e);
-                            break;
+                            if (t.name == e.Object || t.name == ObjModelLoader.CustomPrefix + e.Object || t.name == ObjModelLoader.CustomPrefix + e.Object + " Collider")
+                            {
+                                matched ??= new List<EffectSpec>(2);
+                                matched.Add(e);
+                                matchedCol = hit.collider;
+                                break;
+                            }
                         }
                     }
                 }
@@ -559,8 +599,12 @@ namespace BluePrinceRooms
                 _appliedHoverCursor = targetCursor;
                 if (newCursor != null && newCursor.Value != targetCursor)
                     newCursor.Value = targetCursor;
+                if (TryResolveEffectCursorAnchor(matched[0], instance, out Vector3 worldAnchor))
+                    BluePrinceFramework.Interaction.WorldHoverMagnet.SetActiveTarget("RoomRuntime.ClickEffect", matchedCol.gameObject, worldAnchor, matchedCol);
+                else
+                    BluePrinceFramework.Interaction.WorldHoverMagnet.SetActiveTarget("RoomRuntime.ClickEffect", matchedCol);
 
-                if (Input.GetMouseButtonDown(0))
+                if (Input.GetMouseButtonDown(0) || BluePrinceFramework.Interaction.ExpansionInputService.IsWorldInteractDown())
                 {
                     foreach (var e in matched)
                         ExecuteEffect(e, room, instance);
@@ -569,11 +613,16 @@ namespace BluePrinceRooms
                     bool anyLeft = false;
                     foreach (var e in matched)
                         if (IsClickEffectAvailable(e, room, instance)) { anyLeft = true; break; }
-                    if (!anyLeft) ClearCustomHoverCursor();
+                    if (!anyLeft)
+                    {
+                        BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget("RoomRuntime.ClickEffect");
+                        ClearCustomHoverCursor();
+                    }
                 }
             }
             else if (_hoveringCustomInteractive)
             {
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget("RoomRuntime.ClickEffect");
                 ClearCustomHoverCursor();
             }
         }

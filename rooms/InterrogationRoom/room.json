@@ -906,7 +906,9 @@
       "run": "expansion.interrogation_margle_journal",
       "cursor": "eye",
       "once": false,
-      "args": {}
+      "args": {
+        "cursorAnchor": "0.06,0.82,0.01"
+      }
     },
     {
       "on": "click",

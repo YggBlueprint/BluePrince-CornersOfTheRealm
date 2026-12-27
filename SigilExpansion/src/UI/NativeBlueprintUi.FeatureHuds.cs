@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using BluePrinceFramework.Interaction;
 using BluePrinceFramework.UI;
 using BluePrinceRooms;
 using Il2Cpp;
+using Il2CppBluePrince.Inputs;
 using Il2CppHutongGames.PlayMaker;
 using Il2CppTMPro;
 using UnityEngine;
@@ -180,6 +182,51 @@ namespace BluePrinceExpansion
             _paragliderCursorRoot.SetActive(true);
             _paragliderCursorRect.SetAsLastSibling();
             TickParagliderMapCursor();
+        }
+
+        public static void SetParagliderMapCursorScreenPos(Vector2 screenPosPx)
+        {
+            if (!_paragliderCursorActive || _paragliderCursorRoot == null || _paragliderCursorRect == null || _canvasRect == null)
+                return;
+
+            if (RectTransformUtility.ScreenPointToLocalPointInRectangle(_canvasRect, screenPosPx, null, out Vector2 localPt))
+                _paragliderCursorRect.anchoredPosition = localPt;
+        }
+
+        public static bool IsReddingtonGlideThumbnailActive =>
+            _reddingtonThumbRoot != null && _reddingtonThumbRoot.activeSelf && _reddingtonThumbRect != null;
+
+        public static Vector2 GetReddingtonGlideThumbnailScreenCenter()
+        {
+            if (_reddingtonThumbRect == null || _canvasRect == null)
+                return new Vector2(Screen.width * 0.5f, Screen.height * 0.9f);
+            Vector2 canvasSz = _canvasRect.sizeDelta;
+            Vector2 ap = _reddingtonThumbRect.anchoredPosition;
+            float nx = (ap.x / Mathf.Max(1f, canvasSz.x)) + 0.5f;
+            float ny = (ap.y / Mathf.Max(1f, canvasSz.y)) + 0.5f;
+            return new Vector2(nx * Screen.width, ny * Screen.height);
+        }
+
+        public static bool TriggerReddingtonGlideThumbnail()
+        {
+            if (!IsReddingtonGlideThumbnailActive) return false;
+            var cb = _reddingtonThumbOnClick;
+            HideReddingtonGlideThumbnail();
+            try { cb?.Invoke(); }
+            catch (Exception ex) { ExpansionCore.Log.Error($"[NativeBlueprintUi] Reddington thumb trigger error: {ex}"); }
+            return true;
+        }
+
+        public static void SetReddingtonGlideThumbnailHighlighted(bool highlighted)
+        {
+            if (_reddingtonThumbImg != null)
+            {
+                _reddingtonThumbImg.color = highlighted
+                    ? Color.white
+                    : new Color(0.90f, 0.94f, 0.99f, 0.88f);
+            }
+            if (_reddingtonThumbRect != null)
+                _reddingtonThumbRect.localScale = highlighted ? new Vector3(1.12f, 1.12f, 1f) : Vector3.one;
         }
 
         public static void TickParagliderMapCursor()
@@ -525,6 +572,23 @@ namespace BluePrinceExpansion
                 sub.fontSizeMax = 23f;
 
                 labelRoot.SetActive(false);
+
+                // Crisp vanilla-style downward-pointing focus caret above Evidence Folder impound tabs (controller focus)
+                if (_texDownCaret == null)
+                    _texDownCaret = BuildDownCaretTexture();
+                var caretRoot = CreateUiObject("FocusCaret", img.rectTransform);
+                var caretRt = caretRoot.GetComponent<RectTransform>();
+                caretRt.anchorMin = new Vector2(0.5f, 0.5f);
+                caretRt.anchorMax = new Vector2(0.5f, 0.5f);
+                caretRt.sizeDelta = new Vector2(22f, 17f);
+                caretRt.anchoredPosition = new Vector2(0f, EmptyIconSize * 0.5f + 13f);
+
+                var caretShadow = CreateRawImage("CaretShadow", caretRt, new Vector2(1.2f, -2.0f), new Vector2(22f, 17f), _texDownCaret, new Color(0f, 0f, 0f, 0.72f));
+                caretShadow.raycastTarget = false;
+                var caretFill = CreateRawImage("CaretFill", caretRt, Vector2.zero, new Vector2(22f, 17f), _texDownCaret, Color.white);
+                caretFill.raycastTarget = false;
+                caretRoot.SetActive(false);
+
                 img.gameObject.SetActive(false);
                 _draftIcons.Add(new DraftIconSlot
                 {
@@ -540,7 +604,9 @@ namespace BluePrinceExpansion
                     LabelHeaderShadowTmp = hdrShadow,
                     LabelHeaderTmp = hdr,
                     LabelSubShadowTmp = subShadow,
-                    LabelSubTmp = sub
+                    LabelSubTmp = sub,
+                    FocusCaretGo = caretRoot,
+                    FocusCaretRect = caretRt
                 });
             }
 
@@ -585,17 +651,8 @@ namespace BluePrinceExpansion
             slot.HoverSub = hoverSub;
             slot.OnClick = onClick;
             slot.SuppressColliderOnHover = suppressColliderOnHover;
-
-            if (_hoveredDraftIconIdx != slotIndex)
-            {
-                slot.Rect.localScale = Vector3.one;
-                ApplyDraftSlotTint(slot, enabled ? slot.BaseTint : new Color(0.55f, 0.55f, 0.60f, 0.46f), enabled);
-            }
-            else if (!enabled)
-            {
-                slot.Rect.localScale = Vector3.one;
-                ApplyDraftSlotTint(slot, new Color(0.55f, 0.55f, 0.60f, 0.46f), false);
-            }
+            slot.LastScreenPosPx = screenPosPx;
+            slot.LastSealedState = sealedState;
 
             if (slot.LabelRoot != null)
             {
@@ -608,8 +665,7 @@ namespace BluePrinceExpansion
                     string subText = FormatDraftRoomTitleCase(caption);
                     bool longHeader = hdrText.Length > 7;
                     float hdrWidth = longHeader ? 102f : 120f;
-                    if (slot.LabelRect != null)
-                        slot.LabelRect.anchoredPosition = new Vector2(longHeader ? 106f : 114f, 0f);
+                    slot.BaseLabelOffsetX = longHeader ? 106f : 114f;
                     slot.LabelHeaderTmp.rectTransform.sizeDelta = new Vector2(hdrWidth, 34f);
                     slot.LabelHeaderShadowTmp.rectTransform.sizeDelta = new Vector2(hdrWidth, 34f);
                     slot.LabelHeaderTmp.fontSizeMin = longHeader ? 16f : 20f;
@@ -624,16 +680,13 @@ namespace BluePrinceExpansion
                         slot.LabelSubTmp.text = subText;
                         slot.LabelSubShadowTmp.text = subText;
                     }
-                    Color textColor = enabled
-                        ? Color.white
-                        : new Color(0.75f, 0.72f, 0.72f, 0.50f);
-                    Color shadowColor = new Color(0f, 0f, 0f, enabled ? 0.92f : 0.42f);
-                    slot.LabelHeaderTmp.color = textColor;
-                    slot.LabelSubTmp.color = textColor;
-                    slot.LabelHeaderShadowTmp.color = shadowColor;
-                    slot.LabelSubShadowTmp.color = shadowColor;
                 }
             }
+
+            ApplyDraftSlotHoverVisuals(
+                slot,
+                hovered: _hoveredDraftIconIdx == slotIndex,
+                controllerFocused: _ctrlFocusedDraftIconIdx == slotIndex);
 
             float nx = Mathf.Clamp(screenPosPx.x / Mathf.Max(1f, Screen.width), 0.04f, 0.96f);
             float ny = Mathf.Clamp(screenPosPx.y / Mathf.Max(1f, Screen.height), 0.06f, 0.94f);
@@ -641,6 +694,287 @@ namespace BluePrinceExpansion
             slot.Rect.anchoredPosition = new Vector2((nx - 0.5f) * canvasSz.x, (ny - 0.5f) * canvasSz.y);
 
             if (!slot.Root.activeSelf) slot.Root.SetActive(true);
+            SyncDraftIconControllerProxy(slotIndex, slot, active: true);
+        }
+
+        private static bool EnsureDraftControllerRefs(out ControllerSelector draftSel, out ControllerSelector abilitiesSel)
+        {
+            draftSel = BlueprintSelectorBridge.GetDraftControllerSelector();
+            abilitiesSel = BlueprintSelectorBridge.GetDraftAbilitiesSelector();
+
+            if (_cachedDraftUiTf == null && draftSel != null && draftSel.transform != null)
+                _cachedDraftUiTf = draftSel.transform.parent;
+
+            if (_cachedDraftUiTf != null && _cachedDraftPlanSelectables[0] == null)
+            {
+                for (int p = 0; p < 3; p++)
+                {
+                    var pTf = _cachedDraftUiTf.Find($"DRAFT PLAN {p + 1}");
+                    if (pTf != null)
+                        _cachedDraftPlanSelectables[p] = pTf.GetComponent<ControllerSelectable>();
+                }
+            }
+
+            if (_cachedDraftCam == null)
+            {
+                if (draftSel != null && draftSel.ActiveCamera != null)
+                    _cachedDraftCam = draftSel.ActiveCamera;
+                else
+                {
+                    var camGo = GameObject.Find("/__SYSTEM/THE DRAFT/DRAFT CAM");
+                    if (camGo != null) _cachedDraftCam = camGo.GetComponent<Camera>();
+                }
+
+                if (_cachedDraftCam != null && _cachedDraftUiTf != null)
+                {
+                    var plan1 = _cachedDraftUiTf.Find("DRAFT PLAN 1");
+                    if (plan1 != null)
+                    {
+                        float d = _cachedDraftCam.WorldToScreenPoint(plan1.position).z;
+                        if (d > 0.2f) _cachedDraftCardDepth = d;
+                    }
+                    var abObjs = _cachedDraftUiTf.Find("Drafting Actions/Drafting Ability Objects");
+                    if (abObjs != null)
+                    {
+                        float d = _cachedDraftCam.WorldToScreenPoint(abObjs.position).z;
+                        if (d > 0.2f) _cachedDraftAbilityDepth = d;
+                    }
+                }
+            }
+
+            return _cachedDraftCam != null && _cachedDraftUiTf != null && (draftSel != null || abilitiesSel != null);
+        }
+
+        private static void SyncDraftIconControllerProxy(int slotIndex, DraftIconSlot slot, bool active)
+        {
+            if (slot == null) return;
+
+            bool wantActive = active && slot.Enabled && slot.Root != null && slot.Root.activeSelf;
+            if (!wantActive)
+            {
+                if (slotIndex >= 0 && slotIndex < 3)
+                    RestoreDraftPlanUpNavigation(slotIndex, slot.CardTabSelectable);
+                BlueprintSelectorBridge.SetSelectableEnabled(slot.CardTabSelectable, false);
+                BlueprintSelectorBridge.SetSelectableEnabled(slot.AbilitySelectable, false);
+                if (slot.CardTabProxyGo != null && slot.CardTabProxyGo.activeSelf) slot.CardTabProxyGo.SetActive(false);
+                if (slot.AbilityProxyGo != null && slot.AbilityProxyGo.activeSelf) slot.AbilityProxyGo.SetActive(false);
+                RefreshDraftCardTabExplicitNavLinks();
+                _lastDraftAbilityNavSig = -1;
+                return;
+            }
+
+            if (!EnsureDraftControllerRefs(out var draftSel, out var abilitiesSel))
+                return;
+
+            // Right-column icons (Baron's Seal & Sealed Exhibit, sealedState == true) register onto
+            // vanilla `Draft abilities Selector` (reached by pressing Right from DRAFT PLAN 3).
+            // Per-card Evidence Folder impound tabs (sealedState == false) register onto
+            // vanilla `Draft Controller Selector` directly above DRAFT PLAN 1..3 via ExplicitNavigation.Up.
+            bool isRightColumnAbility = slot.LastSealedState;
+            if (isRightColumnAbility)
+            {
+                if (slotIndex >= 0 && slotIndex < 3)
+                    RestoreDraftPlanUpNavigation(slotIndex, slot.CardTabSelectable);
+                BlueprintSelectorBridge.SetSelectableEnabled(slot.CardTabSelectable, false);
+                if (slot.CardTabProxyGo != null && slot.CardTabProxyGo.activeSelf) slot.CardTabProxyGo.SetActive(false);
+                RefreshDraftCardTabExplicitNavLinks();
+
+                var targetSel = abilitiesSel ?? draftSel;
+                if (targetSel == null) return;
+
+                if (slot.AbilityProxyGo == null || slot.AbilitySelectable == null)
+                {
+                    var go = new GameObject($"CotR_DraftAbilityProxy_{slotIndex}");
+                    go.transform.SetParent(_cachedDraftUiTf, false);
+                    go.layer = 10;
+                    slot.AbilityProxyGo = go;
+                    slot.AbilitySelectable = BlueprintSelectorBridge.EnsureRegisteredOnSelector(targetSel, go, new Vector3(0.60f, 0.50f, 0.25f));
+                }
+
+                if (slot.AbilityProxyGo != null && slot.AbilitySelectable != null)
+                {
+                    if (!slot.AbilityProxyGo.activeSelf) slot.AbilityProxyGo.SetActive(true);
+                    BlueprintSelectorBridge.SetSelectableEnabled(slot.AbilitySelectable, true);
+                    float w = 180f * (Screen.width / 1920f);
+                    float h = 82f * (Screen.height / 1080f);
+                    Rect r = new Rect(slot.LastScreenPosPx.x - w * 0.25f, slot.LastScreenPosPx.y - h * 0.5f, w, h);
+                    BlueprintSelectorBridge.SetProxyWorldRect(slot.AbilitySelectable, _cachedDraftCam, r, _cachedDraftAbilityDepth);
+                    RefreshDraftAbilityExplicitNavLinks(abilitiesSel);
+                }
+            }
+            else
+            {
+                BlueprintSelectorBridge.SetSelectableEnabled(slot.AbilitySelectable, false);
+                if (slot.AbilityProxyGo != null && slot.AbilityProxyGo.activeSelf) slot.AbilityProxyGo.SetActive(false);
+
+                if (draftSel == null) return;
+
+                if (slot.CardTabProxyGo == null || slot.CardTabSelectable == null)
+                {
+                    var go = new GameObject($"CotR_DraftCardTabProxy_{slotIndex}");
+                    go.transform.SetParent(_cachedDraftUiTf, false);
+                    go.layer = 10;
+                    slot.CardTabProxyGo = go;
+                    slot.CardTabSelectable = BlueprintSelectorBridge.EnsureRegisteredOnSelector(draftSel, go, new Vector3(0.55f, 0.55f, 0.25f));
+                }
+
+                if (slot.CardTabProxyGo != null && slot.CardTabSelectable != null)
+                {
+                    if (!slot.CardTabProxyGo.activeSelf) slot.CardTabProxyGo.SetActive(true);
+                    BlueprintSelectorBridge.SetSelectableEnabled(slot.CardTabSelectable, true);
+                    float sz = 78f * (Screen.height / 1080f);
+                    Rect r = new Rect(slot.LastScreenPosPx.x - sz * 0.5f, slot.LastScreenPosPx.y - sz * 0.5f, sz, sz);
+                    BlueprintSelectorBridge.SetProxyWorldRect(slot.CardTabSelectable, _cachedDraftCam, r, _cachedDraftCardDepth);
+
+                    // Vanilla DRAFT PLAN 1..3 have ExplicitNavigation populated (Left/Right/Down, Up == null),
+                    // EXCEPT DRAFT PLAN 3 ships with UseExplicit == false in the scene asset, causing pressing Up
+                    // on card 3 to fall back to positional navigation (which misses the top-right folder tab).
+                    // Enable UseExplicit while wiring Up directly to this card's Evidence Folder tab!
+                    if (slotIndex >= 0 && slotIndex < 3 && _cachedDraftPlanSelectables[slotIndex] != null)
+                    {
+                        try
+                        {
+                            var planNav = _cachedDraftPlanSelectables[slotIndex].ExplicitNavigation;
+                            if (planNav != null)
+                            {
+                                if (!_hasSavedDraftPlanUseExplicit[slotIndex])
+                                {
+                                    _savedDraftPlanUseExplicit[slotIndex] = planNav.UseExplicit;
+                                    _hasSavedDraftPlanUseExplicit[slotIndex] = true;
+                                }
+                                planNav.UseExplicit = true;
+                                if (slotIndex == 2 && planNav.Left == null && _cachedDraftPlanSelectables[1] != null)
+                                    planNav.Left = _cachedDraftPlanSelectables[1];
+                                planNav.Up = slot.CardTabSelectable;
+                            }
+                        }
+                        catch { /* non-fatal */ }
+                    }
+                    RefreshDraftCardTabExplicitNavLinks();
+                }
+            }
+        }
+
+        private static void RestoreDraftPlanUpNavigation(int slotIndex, ControllerSelectable tabSel)
+        {
+            if (slotIndex < 0 || slotIndex >= 3) return;
+            var planSel = _cachedDraftPlanSelectables[slotIndex];
+            if (planSel == null) return;
+            try
+            {
+                var planNav = planSel.ExplicitNavigation;
+                if (planNav != null && (tabSel == null || (planNav.Up != null && planNav.Up.Pointer == tabSel.Pointer)))
+                {
+                    planNav.Up = null;
+                    if (_hasSavedDraftPlanUseExplicit[slotIndex])
+                    {
+                        planNav.UseExplicit = _savedDraftPlanUseExplicit[slotIndex];
+                        _hasSavedDraftPlanUseExplicit[slotIndex] = false;
+                    }
+                }
+            }
+            catch { /* non-fatal */ }
+        }
+
+        private static void RefreshDraftCardTabExplicitNavLinks()
+        {
+            for (int i = 0; i < 3 && i < _draftIcons.Count; i++)
+            {
+                var s = _draftIcons[i];
+                if (s?.CardTabSelectable == null || !s.CardTabSelectable.CanSelect || s.CardTabProxyGo == null || !s.CardTabProxyGo.activeSelf)
+                    continue;
+
+                ControllerSelectable leftTab = null;
+                for (int l = i - 1; l >= 0; l--)
+                {
+                    if (l < _draftIcons.Count && _draftIcons[l]?.CardTabSelectable != null &&
+                        _draftIcons[l].CardTabSelectable.CanSelect &&
+                        _draftIcons[l].CardTabProxyGo != null && _draftIcons[l].CardTabProxyGo.activeSelf)
+                    {
+                        leftTab = _draftIcons[l].CardTabSelectable;
+                        break;
+                    }
+                }
+
+                ControllerSelectable rightTab = null;
+                for (int r = i + 1; r < 3 && r < _draftIcons.Count; r++)
+                {
+                    if (_draftIcons[r]?.CardTabSelectable != null &&
+                        _draftIcons[r].CardTabSelectable.CanSelect &&
+                        _draftIcons[r].CardTabProxyGo != null && _draftIcons[r].CardTabProxyGo.activeSelf)
+                    {
+                        rightTab = _draftIcons[r].CardTabSelectable;
+                        break;
+                    }
+                }
+
+                ControllerSelectable downCard = _cachedDraftPlanSelectables[i];
+                BlueprintSelectorBridge.SetExplicitNavigation(s.CardTabSelectable, null, downCard, leftTab, rightTab, useExplicit: true);
+            }
+        }
+
+        private struct DraftAbilityNavItem
+        {
+            public ControllerSelectable Selectable;
+            public float ScreenY;
+        }
+        private static readonly List<DraftAbilityNavItem> _draftAbilityNavScratch = new List<DraftAbilityNavItem>(16);
+
+        private static void RefreshDraftAbilityExplicitNavLinks(ControllerSelector abilitiesSel)
+        {
+            if (abilitiesSel == null || _cachedDraftCam == null) return;
+            try
+            {
+                var sels = abilitiesSel.Selectables;
+                if (sels == null || sels.Length == 0) return;
+
+                _draftAbilityNavScratch.Clear();
+                int sig = 23;
+                for (int i = 0; i < sels.Length; i++)
+                {
+                    var s = sels[i];
+                    if (s == null || s.gameObject == null || !s.gameObject.activeInHierarchy || !s.CanSelect || !s.CanNavigate)
+                        continue;
+
+                    Vector3 sp = _cachedDraftCam.WorldToScreenPoint(s.transform.position);
+                    _draftAbilityNavScratch.Add(new DraftAbilityNavItem { Selectable = s, ScreenY = sp.y });
+                    sig = sig * 31 + s.GetInstanceID() ^ Mathf.RoundToInt(sp.y * 0.5f);
+                }
+
+                int count = _draftAbilityNavScratch.Count;
+                if (count <= 1)
+                {
+                    if (count == 1)
+                        BlueprintSelectorBridge.SetExplicitNavigation(_draftAbilityNavScratch[0].Selectable, null, null, null, null, useExplicit: false);
+                    _lastDraftAbilityNavSig = sig;
+                    return;
+                }
+
+                if (sig == _lastDraftAbilityNavSig)
+                    return;
+                _lastDraftAbilityNavSig = sig;
+
+                // Sort strictly top-to-bottom (higher ScreenY = higher on screen)
+                for (int i = 1; i < count; i++)
+                {
+                    var key = _draftAbilityNavScratch[i];
+                    int j = i - 1;
+                    while (j >= 0 && _draftAbilityNavScratch[j].ScreenY < key.ScreenY)
+                    {
+                        _draftAbilityNavScratch[j + 1] = _draftAbilityNavScratch[j];
+                        j--;
+                    }
+                    _draftAbilityNavScratch[j + 1] = key;
+                }
+
+                for (int i = 0; i < count; i++)
+                {
+                    ControllerSelectable up = i > 0 ? _draftAbilityNavScratch[i - 1].Selectable : null;
+                    ControllerSelectable down = (i + 1 < count) ? _draftAbilityNavScratch[i + 1].Selectable : null;
+                    BlueprintSelectorBridge.SetExplicitNavigation(_draftAbilityNavScratch[i].Selectable, up, down, null, null, useExplicit: true);
+                }
+            }
+            catch { /* non-fatal */ }
         }
 
         private static string FormatDraftRoomTitleCase(string raw)
@@ -692,6 +1026,11 @@ namespace BluePrinceExpansion
             _waitForMouseReleaseToRestoreCollider = false;
         }
 
+        // Exact vanilla Ivory Dice (`DICE (slot x)/CLICK fsm`) hover visual pattern:
+        // icon scales to 1.15x, label text stays stationary at 1.0x and turns RGBA(0.839, 1.000, 0.102, 1.000) yellow.
+        private static readonly Color DraftAbilityHoverYellow = new Color(0.839f, 1.000f, 0.102f, 1.000f);
+        private const float DraftAbilityHoverScale = 1.15f;
+
         private static void ApplyDraftSlotTint(DraftIconSlot slot, Color tint, bool enabled)
         {
             if (slot == null) return;
@@ -702,12 +1041,105 @@ namespace BluePrinceExpansion
                 slot.CardShadowImg.color = new Color(0.01f, 0.02f, 0.05f, enabled ? 0.48f : 0.22f);
         }
 
+        private static Texture2D BuildDownCaretTexture()
+        {
+            const int W = 64;
+            const int H = 48;
+            var tex = new Texture2D(W, H, TextureFormat.RGBA32, false)
+            {
+                hideFlags = HideFlags.DontUnloadUnusedAsset,
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp
+            };
+            var px = new Color32[W * H];
+            // Unity Texture2D y=0 is bottom (tip pointing down), y=H-1 is top (flat horizontal base)
+            const float padX = 4f;
+            const float tipY = 3f;
+            const float topY = H - 4f;
+            float cx = (W - 1) * 0.5f;
+            float halfBase = (W * 0.5f) - padX;
+            float triH = topY - tipY;
+
+            for (int y = 0; y < H; y++)
+            {
+                float t = (y - tipY) / triH; // 0 at bottom tip, 1 at top edge
+                for (int x = 0; x < W; x++)
+                {
+                    float alpha = 0f;
+                    if (y >= tipY - 1.5f && y <= topY + 1.5f)
+                    {
+                        float halfWAtY = Mathf.Max(0f, t * halfBase);
+                        float distFromSide = halfWAtY - Mathf.Abs(x - cx);
+                        float distFromTop = topY - y;
+                        float distFromTip = y - tipY;
+                        float signedDist = Mathf.Min(distFromSide, Mathf.Min(distFromTop, distFromTip));
+                        alpha = Mathf.Clamp01(signedDist + 0.75f);
+                    }
+                    byte a = (byte)Mathf.RoundToInt(alpha * 255f);
+                    px[y * W + x] = new Color32(255, 255, 255, a);
+                }
+            }
+
+            tex.SetPixels32(px);
+            tex.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+            return tex;
+        }
+
+        private static void ApplyDraftSlotHoverVisuals(DraftIconSlot slot, bool hovered, bool controllerFocused = false)
+        {
+            if (slot == null || slot.Rect == null) return;
+
+            bool activeHover = hovered && slot.Enabled;
+            float scale = activeHover ? DraftAbilityHoverScale : 1f;
+            slot.Rect.localScale = new Vector3(scale, scale, 1f);
+
+            Color iconTint = !slot.Enabled
+                ? new Color(0.55f, 0.55f, 0.60f, 0.46f)
+                : (activeHover ? new Color(1f, 0.98f, 0.90f, 1f) : slot.BaseTint);
+            ApplyDraftSlotTint(slot, iconTint, slot.Enabled);
+
+            if (slot.LabelRect != null)
+            {
+                float invScale = 1f / scale;
+                slot.LabelRect.localScale = new Vector3(invScale, invScale, 1f);
+                slot.LabelRect.anchoredPosition = new Vector2(slot.BaseLabelOffsetX * invScale, 0f);
+            }
+
+            if (slot.FocusCaretGo != null)
+            {
+                bool showCaret = controllerFocused && slot.Enabled && !slot.LastSealedState;
+                if (slot.FocusCaretGo.activeSelf != showCaret)
+                    slot.FocusCaretGo.SetActive(showCaret);
+                if (showCaret && slot.FocusCaretRect != null)
+                {
+                    float invScale = 1f / scale;
+                    slot.FocusCaretRect.localScale = new Vector3(invScale, invScale, 1f);
+                    float topOffsetPx = slot.Rect.sizeDelta.y * 0.5f * scale + 13f;
+                    slot.FocusCaretRect.anchoredPosition = new Vector2(0f, topOffsetPx * invScale);
+                }
+            }
+
+            if (slot.LabelHeaderTmp != null && slot.LabelSubTmp != null)
+            {
+                Color textColor = !slot.Enabled
+                    ? new Color(0.75f, 0.72f, 0.72f, 0.50f)
+                    : (activeHover ? DraftAbilityHoverYellow : Color.white);
+                Color shadowColor = new Color(0f, 0f, 0f, slot.Enabled ? 0.92f : 0.42f);
+                slot.LabelHeaderTmp.color = textColor;
+                slot.LabelSubTmp.color = textColor;
+                if (slot.LabelHeaderShadowTmp != null) slot.LabelHeaderShadowTmp.color = shadowColor;
+                if (slot.LabelSubShadowTmp != null) slot.LabelSubShadowTmp.color = shadowColor;
+            }
+        }
+
         public static void HideDraftIcon(int slotIndex)
         {
             if (slotIndex < 0 || slotIndex >= _draftIcons.Count) return;
             var slot = _draftIcons[slotIndex];
             if (slot.Root != null && slot.Root.activeSelf)
                 slot.Root.SetActive(false);
+            ApplyDraftSlotHoverVisuals(slot, hovered: false, controllerFocused: false);
+            SyncDraftIconControllerProxy(slotIndex, slot, active: false);
             slot.OnClick = null;
             slot.SuppressColliderOnHover = null;
             if (_hoveredDraftIconIdx == slotIndex)
@@ -716,6 +1148,8 @@ namespace BluePrinceExpansion
                 _hoveredDraftIconIdx = -1;
                 HideTooltip();
             }
+            if (_ctrlFocusedDraftIconIdx == slotIndex)
+                _ctrlFocusedDraftIconIdx = -1;
         }
 
         public static void HideDraftIconsFrom(int startIndex)
@@ -736,6 +1170,8 @@ namespace BluePrinceExpansion
             {
                 if (_draftIcons[i].Root != null && _draftIcons[i].Root.activeSelf)
                     _draftIcons[i].Root.SetActive(false);
+                ApplyDraftSlotHoverVisuals(_draftIcons[i], hovered: false, controllerFocused: false);
+                SyncDraftIconControllerProxy(i, _draftIcons[i], active: false);
                 _draftIcons[i].OnClick = null;
                 _draftIcons[i].SuppressColliderOnHover = null;
             }
@@ -744,6 +1180,8 @@ namespace BluePrinceExpansion
                 _hoveredDraftIconIdx = -1;
                 HideTooltip();
             }
+            if (_ctrlFocusedDraftIconIdx >= 0 && _ctrlFocusedDraftIconIdx < 3)
+                _ctrlFocusedDraftIconIdx = -1;
         }
 
         public static void HideAllDraftIcons()
@@ -753,6 +1191,8 @@ namespace BluePrinceExpansion
             {
                 if (_draftIcons[i].Root != null && _draftIcons[i].Root.activeSelf)
                     _draftIcons[i].Root.SetActive(false);
+                ApplyDraftSlotHoverVisuals(_draftIcons[i], hovered: false, controllerFocused: false);
+                SyncDraftIconControllerProxy(i, _draftIcons[i], active: false);
                 _draftIcons[i].OnClick = null;
                 _draftIcons[i].SuppressColliderOnHover = null;
             }
@@ -761,10 +1201,42 @@ namespace BluePrinceExpansion
                 _hoveredDraftIconIdx = -1;
                 HideTooltip();
             }
+            _ctrlFocusedDraftIconIdx = -1;
         }
 
         private static void TickDraftIcons()
         {
+            // Restore temporarily suppressed Draft ControllerSelector input & apply deferred post-impound card focus
+            if (_suppressDraftSelectorUntilFrame >= 0 && Time.frameCount >= _suppressDraftSelectorUntilFrame)
+            {
+                _suppressDraftSelectorUntilFrame = -1;
+                if (_suppressedDraftSelector != null)
+                {
+                    try { _suppressedDraftSelector.CanInput = true; } catch { }
+                    _suppressedDraftSelector = null;
+                }
+                if (_suppressedAbilitiesSelector != null)
+                {
+                    try { _suppressedAbilitiesSelector.CanInput = true; } catch { }
+                    _suppressedAbilitiesSelector = null;
+                }
+            }
+
+            if (_pendingDraftCardFocusIdx >= 0 && Time.frameCount >= _pendingDraftCardFocusFrame)
+            {
+                int focusIdx = _pendingDraftCardFocusIdx;
+                _pendingDraftCardFocusIdx = -1;
+                _pendingDraftCardFocusFrame = -1;
+                var dSel = BlueprintSelectorBridge.GetDraftControllerSelector();
+                if (dSel != null && dSel.isActiveAndEnabled && dSel.IsActive &&
+                    focusIdx >= 0 && focusIdx < _cachedDraftPlanSelectables.Length &&
+                    _cachedDraftPlanSelectables[focusIdx] != null)
+                {
+                    try { dSel.SelectInGroup(_cachedDraftPlanSelectables[focusIdx]); }
+                    catch { /* non-fatal */ }
+                }
+            }
+
             // Keep any click-suppressed DRAFT PLAN collider disabled until mouse release + grace frames elapse,
             // even after HideDraftIcons() runs inside the click callback (prevents same-frame click-through onto newly redrawn room!).
             if (_suppressedDraftCollider != null && _hoveredDraftIconIdx < 0)
@@ -774,21 +1246,39 @@ namespace BluePrinceExpansion
 
             bool anyVisible = false;
             Vector2 mouse = new Vector2(Input.mousePosition.x, Input.mousePosition.y);
-            int hitIdx = -1;
+            int mouseHitIdx = -1;
+            int ctrlSelectedIdx = -1;
+
+            var draftSel = BlueprintSelectorBridge.GetDraftControllerSelector();
+            var abilitiesSel = BlueprintSelectorBridge.GetDraftAbilitiesSelector();
+            if (abilitiesSel != null && abilitiesSel.isActiveAndEnabled)
+                RefreshDraftAbilityExplicitNavLinks(abilitiesSel);
 
             for (int i = 0; i < _draftIcons.Count; i++)
             {
                 var s = _draftIcons[i];
                 if (s.Root == null || !s.Root.activeInHierarchy) continue;
                 anyVisible = true;
+
+                // Ensure controller proxies are registered even if Draft Controller Selector activated after SetDraftIcon
+                if (s.Enabled && ((s.LastSealedState && s.AbilitySelectable == null) || (!s.LastSealedState && s.CardTabSelectable == null)))
+                    SyncDraftIconControllerProxy(i, s, active: true);
+
+                if ((s.AbilitySelectable != null && BlueprintSelectorBridge.IsSelectedOn(abilitiesSel ?? draftSel, s.AbilitySelectable)) ||
+                    (s.CardTabSelectable != null && BlueprintSelectorBridge.IsSelectedOn(draftSel, s.CardTabSelectable)))
+                {
+                    ctrlSelectedIdx = i;
+                }
+
                 bool hit = RectTransformUtility.RectangleContainsScreenPoint(s.Rect, mouse, null) ||
                     (s.CardRect != null && s.CardRect.gameObject.activeInHierarchy &&
                      RectTransformUtility.RectangleContainsScreenPoint(s.CardRect, mouse, null)) ||
                     (s.LabelRect != null && s.LabelRoot != null && s.LabelRoot.activeInHierarchy &&
                      RectTransformUtility.RectangleContainsScreenPoint(s.LabelRect, mouse, null));
                 if (hit)
-                    hitIdx = i;
+                    mouseHitIdx = i;
             }
+            int hitIdx = mouseHitIdx >= 0 ? mouseHitIdx : ctrlSelectedIdx;
 
             if (!anyVisible)
             {
@@ -798,44 +1288,121 @@ namespace BluePrinceExpansion
                     _hoveredDraftIconIdx = -1;
                     HideTooltip();
                 }
+                _ctrlFocusedDraftIconIdx = -1;
                 return;
             }
 
-            if (hitIdx != _hoveredDraftIconIdx)
+            if (hitIdx != _hoveredDraftIconIdx || ctrlSelectedIdx != _ctrlFocusedDraftIconIdx)
             {
-                RestoreSuppressedDraftCollider();
-                if (_hoveredDraftIconIdx >= 0 && _hoveredDraftIconIdx < _draftIcons.Count && _draftIcons[_hoveredDraftIconIdx].Rect != null)
-                {
-                    var prev = _draftIcons[_hoveredDraftIconIdx];
-                    prev.Rect.localScale = Vector3.one;
-                    ApplyDraftSlotTint(prev, prev.Enabled ? prev.BaseTint : new Color(0.55f, 0.55f, 0.60f, 0.46f), prev.Enabled);
-                }
+                int prevHover = _hoveredDraftIconIdx;
+                int prevCtrl = _ctrlFocusedDraftIconIdx;
+                if (hitIdx != prevHover)
+                    RestoreSuppressedDraftCollider();
+
                 _hoveredDraftIconIdx = hitIdx;
-                if (_hoveredDraftIconIdx >= 0)
+                _ctrlFocusedDraftIconIdx = ctrlSelectedIdx;
+
+                if (prevHover >= 0 && prevHover < _draftIcons.Count && prevHover != hitIdx && prevHover != ctrlSelectedIdx)
+                    ApplyDraftSlotHoverVisuals(_draftIcons[prevHover], hovered: false, controllerFocused: false);
+                if (prevCtrl >= 0 && prevCtrl < _draftIcons.Count && prevCtrl != hitIdx && prevCtrl != ctrlSelectedIdx && prevCtrl != prevHover)
+                    ApplyDraftSlotHoverVisuals(_draftIcons[prevCtrl], hovered: false, controllerFocused: false);
+
+                if (hitIdx >= 0 && hitIdx < _draftIcons.Count)
                 {
-                    var cur = _draftIcons[_hoveredDraftIconIdx];
-                    if (cur.SuppressColliderOnHover != null && cur.SuppressColliderOnHover.enabled)
+                    var cur = _draftIcons[hitIdx];
+                    if (mouseHitIdx >= 0 && cur.SuppressColliderOnHover != null && cur.SuppressColliderOnHover.enabled)
                     {
                         cur.SuppressColliderOnHover.enabled = false;
                         _suppressedDraftCollider = cur.SuppressColliderOnHover;
                     }
-                    if (cur.Enabled)
-                    {
-                        float hoverScale = (cur.LabelRoot != null && cur.LabelRoot.activeSelf) ? 1.07f : 1.14f;
-                        cur.Rect.localScale = new Vector3(hoverScale, hoverScale, 1f);
-                        ApplyDraftSlotTint(cur, new Color(1f, 0.98f, 0.90f, 1f), true);
-                    }
-                    else
-                    {
-                        cur.Rect.localScale = Vector3.one;
-                        ApplyDraftSlotTint(cur, new Color(0.55f, 0.55f, 0.60f, 0.46f), false);
-                    }
+                    ApplyDraftSlotHoverVisuals(cur, hovered: true, controllerFocused: ctrlSelectedIdx == hitIdx);
+                }
+                if (ctrlSelectedIdx >= 0 && ctrlSelectedIdx < _draftIcons.Count && ctrlSelectedIdx != hitIdx)
+                {
+                    ApplyDraftSlotHoverVisuals(_draftIcons[ctrlSelectedIdx], hovered: false, controllerFocused: true);
                 }
             }
 
-            if (_hoveredDraftIconIdx >= 0)
+            // Native controller confirm on whichever expansion Draft icon is focused via Draft Controller Selector / Draft abilities Selector
+            if (ctrlSelectedIdx >= 0 && ExpansionInputService.IsUiConfirmDown())
             {
-                var s = _draftIcons[_hoveredDraftIconIdx];
+                var cs = _draftIcons[ctrlSelectedIdx];
+                if (cs.Enabled)
+                {
+                    bool wasCardTab = !cs.LastSealedState && ctrlSelectedIdx >= 0 && ctrlSelectedIdx < 3;
+
+                    // Pause Draft selector input for 2 frames BEFORE invoking the callback so vanilla
+                    // Draft Controller Selector.Update() later on this exact same frame cannot consume
+                    // the "interact" press and auto-draft the newly redrawn or exhibited Draft Card!
+                    if (draftSel != null)
+                    {
+                        try
+                        {
+                            draftSel.CanInput = false;
+                            if (wasCardTab) draftSel.ResetSelection();
+                            _suppressedDraftSelector = draftSel;
+                        }
+                        catch { /* non-fatal */ }
+                    }
+                    if (abilitiesSel != null)
+                    {
+                        try
+                        {
+                            abilitiesSel.CanInput = false;
+                            _suppressedAbilitiesSelector = abilitiesSel;
+                        }
+                        catch { /* non-fatal */ }
+                    }
+                    _suppressDraftSelectorUntilFrame = Time.frameCount + 2;
+
+                    if (cs.SuppressColliderOnHover != null)
+                    {
+                        if (cs.SuppressColliderOnHover.enabled)
+                            cs.SuppressColliderOnHover.enabled = false;
+                        _suppressedDraftCollider = cs.SuppressColliderOnHover;
+                        _suppressDraftColliderUntilFrame = Time.frameCount + 3;
+                        _suppressDraftColliderUntilTime = Time.unscaledTime + 0.14f;
+                    }
+
+                    var cb = cs.OnClick;
+                    try { cb?.Invoke(); }
+                    catch (Exception ex) { ExpansionCore.Log.Error($"[NativeBlueprintUi] Controller draft icon click error: {ex}"); }
+
+                    // Schedule deferred focus return to the newly redrawn Draft Card 2 frames later (never on the confirm frame!)
+                    if (wasCardTab)
+                    {
+                        _pendingDraftCardFocusIdx = ctrlSelectedIdx;
+                        _pendingDraftCardFocusFrame = Time.frameCount + 2;
+                    }
+                    else if (cs.LastSealedState && ctrlSelectedIdx == 0)
+                    {
+                        // After exhibiting stored room into Slot 3, return focus cleanly to DRAFT PLAN 3
+                        _pendingDraftCardFocusIdx = 2;
+                        _pendingDraftCardFocusFrame = Time.frameCount + 2;
+                    }
+                    return;
+                }
+            }
+
+            // Optional convenience shortcut: Top Button (Y/Triangle) impounds the currently focused Draft Card (0..2)
+            // directly when Evidence Folder is active, without even needing to step up onto the tab.
+            if (ctrlSelectedIdx < 0 && ExpansionInputService.IsControllerActive() && ExpansionInputService.IsUseItem2Down())
+            {
+                int focusedCard = BlueprintSelectorBridge.GetFocusedVanillaDraftPlanIndex();
+                if (focusedCard >= 0 && focusedCard < _draftIcons.Count &&
+                    _draftIcons[focusedCard].Root != null && _draftIcons[focusedCard].Root.activeInHierarchy &&
+                    !_draftIcons[focusedCard].LastSealedState && _draftIcons[focusedCard].Enabled)
+                {
+                    var cb = _draftIcons[focusedCard].OnClick;
+                    try { cb?.Invoke(); }
+                    catch (Exception ex) { ExpansionCore.Log.Error($"[NativeBlueprintUi] Controller quick-impound error: {ex}"); }
+                    return;
+                }
+            }
+
+            if (mouseHitIdx >= 0)
+            {
+                var s = _draftIcons[mouseHitIdx];
                 if (Input.GetMouseButtonDown(0))
                 {
                     // Lock the underlying DRAFT PLAN collider off BEFORE invoking OnClick (which calls HideDraftIcons()),

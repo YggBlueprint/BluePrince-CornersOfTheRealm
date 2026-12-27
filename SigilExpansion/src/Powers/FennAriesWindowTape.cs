@@ -210,7 +210,8 @@ namespace BluePrinceExpansion
 
         /// <summary>
         /// Locates a room's _GAMEPLAY root (or a relative child under it), tolerating vanilla trailing whitespace
-        /// or casing variants such as Aquarium's "_GAMEPLAY ".
+        /// or casing/hierarchy variants such as Aquarium's "_GAMEPLAY ", Room 8's "GamePlay"/"DOORS", and
+        /// Bookshop's "_CULLABLE/_NON STATIC/WindowSwap/_GAMEPLAY".
         /// </summary>
         internal static Transform FindGameplayChild(Transform roomRoot, string subPath = null)
         {
@@ -222,78 +223,46 @@ namespace BluePrinceExpansion
                 for (int i = 0; i < cc; i++)
                 {
                     var ch = roomRoot.GetChild(i);
-                    if (ch != null && string.Equals((ch.name ?? "").Trim(), "_GAMEPLAY", StringComparison.OrdinalIgnoreCase))
+                    if (ch == null) continue;
+                    string trimmed = (ch.name ?? "").Trim();
+                    if (string.Equals(trimmed, "_GAMEPLAY", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(trimmed, "GamePlay", StringComparison.OrdinalIgnoreCase))
                     {
                         gp = ch;
                         break;
                     }
                 }
             }
-            if (gp == null || string.IsNullOrEmpty(subPath)) return gp;
-            return gp.Find(subPath);
-        }
+            if (gp == null)
+                gp = roomRoot.Find("_CULLABLE/_NON STATIC/WindowSwap/_GAMEPLAY");
 
-        private static bool TryParseDoorOrDeadEndSide(string childName, string suffix, out int sideIdx)
-        {
-            sideIdx = -1;
-            if (string.IsNullOrEmpty(childName)) return false;
-            string s = childName.Trim();
-            // Matches exact "N Door" / "W DeadEnd" as well as prefixed variants like "L4 W Door"
-            string[] tokens = { "N " + suffix, "E " + suffix, "S " + suffix, "W " + suffix };
-            for (int i = 0; i < 4; i++)
-            {
-                string tok = tokens[i];
-                if (s.Equals(tok, StringComparison.OrdinalIgnoreCase) ||
-                    s.EndsWith(" " + tok, StringComparison.OrdinalIgnoreCase))
-                {
-                    sideIdx = i;
-                    return true;
-                }
-            }
-            return false;
+            if (gp == null || string.IsNullOrEmpty(subPath)) return gp;
+
+            Transform sub = gp.Find(subPath);
+            if (sub == null && string.Equals(subPath, "_DOORS", StringComparison.OrdinalIgnoreCase))
+                sub = gp.Find("DOORS");
+            return sub;
         }
 
         /// <summary>
-        /// Inspects _GAMEPLAY/_DOORS and _GAMEPLAY/DeadEnds (including inactive children and "_GAMEPLAY "
-        /// trailing-space variants like Aquarium) to determine whether this room prefab places N/E/S/W at
-        /// (-Z,-X,+Z,+X) [offset 0] or (+Z,+X,-Z,-X) [offset 2].
+        /// Returns the offset mapping <c>Room.WallNorth/East/South/West</c> (0..3) onto physical room-root local
+        /// axes (0=-Z, 1=-X, 2=+Z, 3=+X).
+        /// Every vanilla and custom <see cref="Room"/> prefab in Blue Prince uses standard Unity axes
+        /// (<c>WallNorth=+Z, WallEast=+X, WallSouth=-Z, WallWest=-X</c>, i.e. offset 2, matching
+        /// <c>Room.CalculateRotations()</c>). Inferring the offset from child door names breaks prefabs whose
+        /// door GameObjects carry 90°-shifted names (Boiler Room's <c>L2 E Door</c> at -Z, Tunnel's
+        /// <c>L4 W Door</c> at +Z, Rotunda) or nested/unprefixed gameplay roots (Bookshop, Room 8).
+        /// Only <see cref="EnvironmentPart"/>-only Outer Rooms (no <see cref="Room"/> component) place their
+        /// single entry doorway at local +Z opposite the Dead End Rotator's South convention (offset 0).
         /// </summary>
         internal static int DetectRoomMetaLocalOffset(Transform roomRoot)
         {
-            // Garage has rotated WallEast=Door / WallWest=Window metadata on standard Unity axes (+X=E, -X=W),
-            // while its leftover _GAMEPLAY/DeadEnds (N/W) still sit on the unrotated Corridor axes.
-            if (FindGameplayChild(roomRoot, "Garage Door L1") != null)
+            if (roomRoot == null) return 2;
+            if (roomRoot.GetComponent<Room>() != null)
                 return 2;
-
-            Transform doors = FindGameplayChild(roomRoot, "_DOORS");
-            if (doors != null)
-            {
-                for (int c = 0; c < doors.childCount; c++)
-                {
-                    var d = doors.GetChild(c);
-                    if (d == null || !TryParseDoorOrDeadEndSide(d.name, "Door", out int dirIdx)) continue;
-                    Vector3 lp = roomRoot.InverseTransformPoint(d.position);
-                    if (Mathf.Abs(lp.x) < 2.0f && Mathf.Abs(lp.z) < 2.0f) continue;
-                    int phys = PhysSideFromLocalPoint(lp);
-                    return ((phys - dirIdx) % 4 + 4) % 4;
-                }
-            }
-
-            Transform deadEnds = FindGameplayChild(roomRoot, "DeadEnds");
-            if (deadEnds != null)
-            {
-                for (int c = 0; c < deadEnds.childCount; c++)
-                {
-                    var de = deadEnds.GetChild(c);
-                    if (de == null || !TryParseDoorOrDeadEndSide(de.name, "DeadEnd", out int dirIdx)) continue;
-                    Vector3 lp = roomRoot.InverseTransformPoint(de.position);
-                    if (Mathf.Abs(lp.x) < 2.0f && Mathf.Abs(lp.z) < 2.0f) continue;
-                    int phys = PhysSideFromLocalPoint(lp);
-                    return ((phys - dirIdx) % 4 + 4) % 4;
-                }
-            }
-
-            return 0;
+            if (roomRoot.GetComponent<EnvironmentPart>() != null)
+                return 0;
+            return 2;
         }
 
         private static bool IsFacingExteriorPerimeter(int col, int rank, int worldSide)

@@ -2,10 +2,11 @@ using BluePrinceFramework.Assets;
 using BluePrinceFramework.Hosting;
 using BluePrinceFramework.Interaction;
 using BluePrinceFramework.Player;
+using BluePrinceFramework.UI;
 using BluePrinceFramework.World;
 using MelonLoader;
 
-[assembly: MelonInfo(typeof(BluePrinceFramework.FrameworkMod), "YggBp-Framework", "0.11", "YggBlueprint", null)]
+[assembly: MelonInfo(typeof(BluePrinceFramework.FrameworkMod), "YggBp-Framework", "0.12", "YggBlueprint", null)]
 [assembly: MelonGame("Dogubomb", "BLUE PRINCE")]
 [assembly: MelonPriority(-100)]
 
@@ -31,6 +32,7 @@ namespace BluePrinceFramework
             BluePrinceCinematics.CinematicsMod.Initialize(LoggerInstance);
 
             _harmony = new HarmonyLib.Harmony("blueprince.framework.core");
+            WorldHoverMagnet.Initialize(_harmony);
 
             var host = ModHostController.Instance;
             host.EnsureHostAlive();
@@ -48,16 +50,25 @@ namespace BluePrinceFramework
 
         public override void OnSceneWasLoaded(int buildIndex, string sceneName)
         {
+            ExpansionInputService.Reset();
+            ControllerFocusBlocker.Reset();
+            BlueprintSelectorBridge.Reset();
+            WorldHoverMagnet.Reset();
             BluePrinceCinematics.CinematicsMod.ResetAllState();
         }
 
         public override void OnSceneWasUnloaded(int buildIndex, string sceneName)
         {
+            ExpansionInputService.Reset();
+            ControllerFocusBlocker.Reset();
+            BlueprintSelectorBridge.Reset();
+            WorldHoverMagnet.Reset();
             BluePrinceCinematics.CinematicsMod.ResetAllState();
         }
 
         public override void OnUpdate()
         {
+            ControllerFocusBlocker.Tick();
             VanillaMeshProvider.Instance.PollPending();
             BluePrinceCinematics.CinematicsMod.Tick();
         }

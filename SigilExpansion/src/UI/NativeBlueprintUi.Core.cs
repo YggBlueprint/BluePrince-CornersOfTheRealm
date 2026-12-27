@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using BluePrinceFramework.Interaction;
 using BluePrinceFramework.UI;
 using BluePrinceRooms;
 using Il2Cpp;
@@ -127,6 +128,9 @@ namespace BluePrinceExpansion
         private static int _activeModalOpenedFrame = -1;
         private static readonly List<UiButtonBinding> _activeButtons = new List<UiButtonBinding>();
         private static UiButtonBinding _hoveredButton;
+        private static int _focusedButtonIndex = -1;
+        private static bool _modalUsingControllerFocus;
+        private static int _moraJaiControllerCornerCursor;
 
         // Unused legacy hover tooltip slot (intentionally kept empty — zero hover tooltip boxes)
         private static GameObject _tooltipRoot;
@@ -173,6 +177,10 @@ namespace BluePrinceExpansion
             public RectTransform Rect;
             public GameObject AttunedBar;
             public RectTransform BarFillRect;
+            public RawImage BarFillImg;
+            public RawImage PipImg;
+            public GameObject HoverFrameGo;
+            public RectTransform HoverFrameRect;
             public RawImage[] MoraJaiPips;
         }
         private static readonly List<SigilIndicatorSlot> _sigilIndicators = new List<SigilIndicatorSlot>();
@@ -283,6 +291,15 @@ namespace BluePrinceExpansion
             public TextMeshProUGUI LabelSubShadowTmp;
             public TextMeshProUGUI LabelSubTmp;
             public Collider SuppressColliderOnHover;
+            public float BaseLabelOffsetX = 114f;
+            public GameObject FocusCaretGo;
+            public RectTransform FocusCaretRect;
+            public GameObject CardTabProxyGo;
+            public Il2CppBluePrince.Inputs.ControllerSelectable CardTabSelectable;
+            public GameObject AbilityProxyGo;
+            public Il2CppBluePrince.Inputs.ControllerSelectable AbilitySelectable;
+            public Vector2 LastScreenPosPx;
+            public bool LastSealedState;
             public Color BaseTint = Color.white;
             public bool Enabled = true;
             public string HoverTitle;
@@ -290,7 +307,22 @@ namespace BluePrinceExpansion
             public Action OnClick;
         }
         private static readonly List<DraftIconSlot> _draftIcons = new List<DraftIconSlot>();
+        private static Camera _cachedDraftCam;
+        private static Transform _cachedDraftUiTf;
+        private static readonly Il2CppBluePrince.Inputs.ControllerSelectable[] _cachedDraftPlanSelectables =
+            new Il2CppBluePrince.Inputs.ControllerSelectable[3];
+        private static readonly bool[] _savedDraftPlanUseExplicit = new bool[3];
+        private static readonly bool[] _hasSavedDraftPlanUseExplicit = new bool[3];
+        private static float _cachedDraftCardDepth = 4.59f;
+        private static float _cachedDraftAbilityDepth = 2.90f;
         private static int _hoveredDraftIconIdx = -1;
+        private static int _ctrlFocusedDraftIconIdx = -1;
+        private static int _pendingDraftCardFocusIdx = -1;
+        private static int _pendingDraftCardFocusFrame = -1;
+        private static Il2CppBluePrince.Inputs.ControllerSelector _suppressedDraftSelector;
+        private static Il2CppBluePrince.Inputs.ControllerSelector _suppressedAbilitiesSelector;
+        private static int _suppressDraftSelectorUntilFrame = -1;
+        private static int _lastDraftAbilityNavSig = -1;
         private static Collider _suppressedDraftCollider;
         private static int _suppressDraftColliderUntilFrame = -1;
         private static float _suppressDraftColliderUntilTime = -1f;
@@ -299,6 +331,7 @@ namespace BluePrinceExpansion
         private static Texture2D _texFolderSealed;
         private static Texture2D _texFolderSealedBack;
         private static Texture2D _texFolderSealedFront;
+        private static Texture2D _texDownCaret;
         private static Texture2D _texAriesBack;
         private static Texture2D _texAriesFront;
 
@@ -439,7 +472,22 @@ namespace BluePrinceExpansion
                 ClearErajaWatchRefs(fadeAmbience: false);
                 ClearMoraJaiInspectRefs();
                 _draftIcons.Clear();
+                _cachedDraftCam = null;
+                _cachedDraftUiTf = null;
+                for (int i = 0; i < _cachedDraftPlanSelectables.Length; i++)
+                {
+                    _cachedDraftPlanSelectables[i] = null;
+                    _savedDraftPlanUseExplicit[i] = false;
+                    _hasSavedDraftPlanUseExplicit[i] = false;
+                }
                 _hoveredDraftIconIdx = -1;
+                _ctrlFocusedDraftIconIdx = -1;
+                _pendingDraftCardFocusIdx = -1;
+                _pendingDraftCardFocusFrame = -1;
+                _suppressedDraftSelector = null;
+                _suppressedAbilitiesSelector = null;
+                _suppressDraftSelectorUntilFrame = -1;
+                _lastDraftAbilityNavSig = -1;
                 RestoreSuppressedDraftCollider(forceImmediate: true);
                 _archAriesShopRoot = null;
                 _archAriesShopCardContainer = null;
@@ -591,7 +639,7 @@ namespace BluePrinceExpansion
 
             if (_moraJaiOpeningActive)
             {
-                if (Time.frameCount != _activeModalOpenedFrame && (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1)))
+                if (Time.frameCount != _activeModalOpenedFrame && ExpansionInputService.IsUiCancelDown())
                 {
                     FinishMoraJaiOpenSequenceImmediate();
                     return;
@@ -605,7 +653,7 @@ namespace BluePrinceExpansion
             if (Time.frameCount == _activeModalOpenedFrame)
                 return;
 
-            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1))
+            if (ExpansionInputService.IsUiCancelDown())
             {
                 CloseActiveModal();
                 return;
@@ -700,14 +748,13 @@ namespace BluePrinceExpansion
                         _vanillaTabMenuFsm.enabled = false;
                         _disabledVanillaTabMenu = true;
                     }
-                    // For Blueprint-child overlays & map targeting: park /UI OVERLAY CAM/MENU in its native idle
-                    // "State 11" ("deactivate") so Esc/Tab cannot close the Blueprint behind the overlay, then
-                    // resume directly into "Menu State" ("Event 10") 1 frame after the overlay closes!
-                    if (_blueprintMenuPauseOwners.Count > 0 && _tabMenuLockOwners.Count == 0 &&
-                        IsBlueprintMenuVisibleOnScreen() && _vanillaTabMenuFsm != null && _vanillaTabMenuFsm.enabled &&
-                        string.Equals(_vanillaTabMenuFsm.ActiveStateName, "Menu State", StringComparison.OrdinalIgnoreCase))
+                    // For Blueprint-child overlays & map targeting: register a native BluePrince.UI.UIScreen
+                    // (exact same mechanism as vanilla INVENTORY INSPECT). /UI OVERLAY CAM/MENU's "Check" state
+                    // runs UIScreenActiveAction and bounces Tab/Esc/B right back to Menu State without ever
+                    // disabling /UI OVERLAY CAM/MENU or Blue Print's ControllerSelector!
+                    if (_blueprintMenuPauseOwners.Count > 0 && _tabMenuLockOwners.Count == 0 && IsBlueprintMenuVisibleOnScreen())
                     {
-                        _vanillaTabMenuFsm.SendEvent("deactivate");
+                        ControllerFocusBlocker.SetUiScreenOwner("NativeBlueprintUi.PauseBpMenu", true);
                         _pausedBlueprintMenu = true;
                     }
                 }
@@ -737,12 +784,9 @@ namespace BluePrinceExpansion
 
             try
             {
-                if (_vanillaTabMenuFsm == null) EnsureVanillaMenuFsms();
-                if (_vanillaTabMenuFsm != null && _vanillaTabMenuFsm.enabled &&
-                    string.Equals(_vanillaTabMenuFsm.ActiveStateName, "State 11", StringComparison.OrdinalIgnoreCase))
-                {
-                    _vanillaTabMenuFsm.SendEvent(IsBlueprintMenuVisibleOnScreen() ? "Event 10" : "activate");
-                }
+                ControllerFocusBlocker.SetUiScreenOwner("NativeBlueprintUi.PauseBpMenu", false);
+                if (IsBlueprintMenuVisibleOnScreen())
+                    ControllerFocusBlocker.ReapplySavedSelection(4);
             }
             catch { /* non-fatal */ }
         }
@@ -805,11 +849,9 @@ namespace BluePrinceExpansion
 
             if (_blueprintMenuPauseOwners.Count > 0 && _tabMenuLockOwners.Count == 0)
             {
-                if (_vanillaTabMenuFsm == null) EnsureVanillaMenuFsms();
-                if (IsBlueprintMenuVisibleOnScreen() && _vanillaTabMenuFsm != null && _vanillaTabMenuFsm.enabled &&
-                    string.Equals(_vanillaTabMenuFsm.ActiveStateName, "Menu State", StringComparison.OrdinalIgnoreCase))
+                if (IsBlueprintMenuVisibleOnScreen() && !_pausedBlueprintMenu)
                 {
-                    _vanillaTabMenuFsm.SendEvent("deactivate");
+                    ControllerFocusBlocker.SetUiScreenOwner("NativeBlueprintUi.PauseBpMenu", true);
                     _pausedBlueprintMenu = true;
                 }
             }
@@ -852,9 +894,18 @@ namespace BluePrinceExpansion
             int after = _modalOwners.Count;
 
             if (active)
+            {
+                // Capture underlying Blueprint ControllerSelector selection BEFORE SetVanillaMenuLock sends
+                // "deactivate" (State 11 disables Blue Print's ControllerSelector component immediately!).
+                ControllerFocusBlocker.SetBlocked(ownerKey, true);
                 SetVanillaMenuLock(ownerKey, true, blockEscape: true, blockTab: blockTabMenu, pauseBlueprintMenu: !blockTabMenu);
+                ExpansionInputService.ResetNavigationRepeat();
+            }
             else
+            {
                 SetVanillaMenuLock(ownerKey, false);
+                ControllerFocusBlocker.SetBlocked(ownerKey, false);
+            }
 
             if (before == 0 && after > 0)
             {
@@ -875,7 +926,7 @@ namespace BluePrinceExpansion
                 SetCustomCursorLock(false);
                 ApplyCursorIndex(CursorArbitrator.ModalDesiredCursor);
                 Cursor.lockState = CursorLockMode.None;
-                Cursor.visible = true;
+                Cursor.visible = !ExpansionInputService.IsControllerActive();
 
                 // Immediately shield world Layer-10 PlayMaker MousePickEvent colliders behind non-Blueprint modals
                 if (blockTabMenu)
@@ -910,7 +961,7 @@ namespace BluePrinceExpansion
                     SetCustomCursorLock(false);
                     ApplyCursorIndex(1);
                     Cursor.lockState = CursorLockMode.None;
-                    Cursor.visible = true;
+                    Cursor.visible = !ExpansionInputService.IsControllerActive();
                 }
             }
         }
@@ -918,6 +969,7 @@ namespace BluePrinceExpansion
         public static void ReleaseAllModals()
         {
             _modalOwners.Clear();
+            ControllerFocusBlocker.ReleaseAll();
             CursorArbitrator.ResetModalCursorIndex();
             RestoreVanillaMenuLocksImmediate();
             if (_pausedFps)
@@ -1020,6 +1072,10 @@ namespace BluePrinceExpansion
             _activeModalCloseWhenBlueprintCloses = closeWhenBlueprintCloses;
             _activeModalOnClose = onClose;
             _activeModalOpenedFrame = Time.frameCount;
+            _focusedButtonIndex = -1;
+            _modalUsingControllerFocus = ExpansionInputService.IsControllerActive();
+            _moraJaiControllerCornerCursor = 0;
+            ExpansionInputService.ResetNavigationRepeat();
             SetModalOwner(_activeModalOwnerKey, true, blockTabMenu: !closeWhenBlueprintCloses);
 
             _activeModalRoot = CreateUiObject("CotR_ModalRoot", _canvasRect);
@@ -1037,30 +1093,59 @@ namespace BluePrinceExpansion
         private static void UpdateCanvasPointerInteraction()
         {
             Vector2 mouse = new Vector2(Input.mousePosition.x, Input.mousePosition.y);
+            bool mouseMoved = ExpansionInputService.DidMouseMoveThisFrame();
+            Vector2Int nav = ExpansionInputService.GetNavigationPulse(includeKeyboardArrows: true);
 
-            UiButtonBinding hitBtn = null;
+            if (nav != Vector2Int.zero)
+                _modalUsingControllerFocus = true;
+            else if (mouseMoved && !ExpansionInputService.IsControllerActive())
+                _modalUsingControllerFocus = false;
+
+            if (_modalUsingControllerFocus && _activeButtons.Count > 0)
+            {
+                if (_focusedButtonIndex < 0 || _focusedButtonIndex >= _activeButtons.Count || !IsButtonSelectable(_activeButtons[_focusedButtonIndex]))
+                    _focusedButtonIndex = FindFirstSelectableButtonIndex();
+
+                if (nav != Vector2Int.zero && _focusedButtonIndex >= 0)
+                    _focusedButtonIndex = StepModalButtonFocus(_focusedButtonIndex, nav);
+            }
+
+            // Mouse hit-testing (always active when mouse is used, syncs focus on hover)
+            UiButtonBinding mouseHitBtn = null;
+            int mouseHitIdx = -1;
             for (int i = _activeButtons.Count - 1; i >= 0; i--)
             {
                 var b = _activeButtons[i];
                 if (b.Rect == null || !b.Rect.gameObject.activeInHierarchy) continue;
                 if (RectTransformUtility.RectangleContainsScreenPoint(b.Rect, mouse, null))
                 {
-                    hitBtn = b;
+                    mouseHitBtn = b;
+                    mouseHitIdx = i;
                     break;
                 }
             }
 
-            if (_hoveredButton != hitBtn)
+            if (mouseMoved && mouseHitIdx >= 0)
+            {
+                _modalUsingControllerFocus = false;
+                _focusedButtonIndex = mouseHitIdx;
+            }
+
+            UiButtonBinding visualHoverBtn = _modalUsingControllerFocus
+                ? (_focusedButtonIndex >= 0 && _focusedButtonIndex < _activeButtons.Count ? _activeButtons[_focusedButtonIndex] : null)
+                : mouseHitBtn;
+
+            if (_hoveredButton != visualHoverBtn)
             {
                 var prev = _hoveredButton;
-                _hoveredButton = hitBtn;
+                _hoveredButton = visualHoverBtn;
                 if (prev != null) ApplyButtonVisual(prev, isHovered: false);
                 if (_hoveredButton != null) ApplyButtonVisual(_hoveredButton, isHovered: true);
             }
 
-            // Eraja Sacred Hour (1:30-1:59 PM) unlatched pocket-watch hover & click-to-flip interaction
+            // Eraja Sacred Hour (1:30-1:59 PM) unlatched pocket-watch hover & click/controller flip interaction
             bool hoveringErajaWatch = false;
-            if (hitBtn == null && IsErajaSacredInteractive())
+            if (mouseHitBtn == null && IsErajaSacredInteractive())
             {
                 var watchTargetRt = (_erajaDustCoverGo != null && _erajaDustCoverGo.activeInHierarchy)
                     ? _erajaDustCoverRect
@@ -1070,28 +1155,84 @@ namespace BluePrinceExpansion
             }
             _erajaWatchHovered = hoveringErajaWatch;
 
-            // Mora-Jai Charm interactive corner panes (hover highlight on multi-colored corners)
+            if (IsErajaSacredInteractive() && (ExpansionInputService.IsUseItemDown() || ExpansionInputService.IsUseItem2Down()))
+            {
+                ToggleErajaSacredDustCover();
+                return;
+            }
+
+            // Mora-Jai Charm interactive corner panes (mouse hover + LB/RB/X controller cycling)
             int hitMoraJaiCorner = -1;
             int hoveredCycleCorner = -1;
-            if (hitBtn == null && _moraJaiInteractive && _moraJaiEmblemRect != null)
+            if (mouseHitBtn == null && _moraJaiInteractive && _moraJaiEmblemRect != null)
             {
                 hitMoraJaiCorner = HitTestMoraJaiCorner(_moraJaiEmblemRect, mouse);
                 if (hitMoraJaiCorner >= 0 && MoraJaiHouseManager.CanCycleUiCorner(hitMoraJaiCorner))
                     hoveredCycleCorner = hitMoraJaiCorner;
             }
+
+            if (_moraJaiInteractive && _modalUsingControllerFocus)
+            {
+                if (ExpansionInputService.IsPageNextDown() || nav.x > 0)
+                    _moraJaiControllerCornerCursor = FindNextCycleableMoraJaiCorner(_moraJaiControllerCornerCursor, +1);
+                else if (ExpansionInputService.IsPagePrevDown() || nav.x < 0)
+                    _moraJaiControllerCornerCursor = FindNextCycleableMoraJaiCorner(_moraJaiControllerCornerCursor, -1);
+
+                if (hoveredCycleCorner < 0 && MoraJaiHouseManager.CanCycleUiCorner(_moraJaiControllerCornerCursor))
+                    hoveredCycleCorner = _moraJaiControllerCornerCursor;
+
+                if (ExpansionInputService.IsUseItemDown() || ExpansionInputService.IsUseItem2Down())
+                {
+                    int targetCorner = MoraJaiHouseManager.CanCycleUiCorner(_moraJaiControllerCornerCursor)
+                        ? _moraJaiControllerCornerCursor
+                        : FindNextCycleableMoraJaiCorner(-1, +1);
+                    if (targetCorner >= 0 && MoraJaiHouseManager.CanCycleUiCorner(targetCorner))
+                    {
+                        _moraJaiControllerCornerCursor = targetCorner;
+                        HandleMoraJaiCornerClick(targetCorner);
+                        return;
+                    }
+                }
+            }
+
             if (hoveredCycleCorner != _moraJaiHoveredCorner)
             {
                 _moraJaiHoveredCorner = hoveredCycleCorner;
                 RefreshMoraJaiInspectVisuals(updateTextAndButton: false);
             }
 
+            // Controller Confirm (A / Cross / Enter — never fires on Mouse0)
+            if (ExpansionInputService.IsUiConfirmDown())
+            {
+                if (_activeButtons.Count > 0)
+                {
+                    int idx = _focusedButtonIndex >= 0 && _focusedButtonIndex < _activeButtons.Count
+                        ? _focusedButtonIndex
+                        : FindFirstSelectableButtonIndex();
+                    if (idx >= 0 && idx < _activeButtons.Count && _activeButtons[idx].Enabled)
+                    {
+                        var cb = _activeButtons[idx].OnClick;
+                        try { cb?.Invoke(); }
+                        catch (Exception ex) { ExpansionCore.Log.Error($"[NativeBlueprintUi] Button callback error: {ex}"); }
+                        return;
+                    }
+                    // No enabled action buttons (e.g. greyed-out REST/INVOKE) -> dismiss modal cleanly on Confirm
+                    CloseActiveModal();
+                    return;
+                }
+
+                // Info-only inspect modal (e.g. Permanent Unlock / Relic card with 0 buttons) -> dismiss cleanly on Confirm
+                CloseActiveModal();
+                return;
+            }
+
             if (Input.GetMouseButtonDown(0))
             {
-                if (hitBtn != null)
+                if (mouseHitBtn != null)
                 {
-                    if (hitBtn.Enabled)
+                    if (mouseHitBtn.Enabled)
                     {
-                        var cb = hitBtn.OnClick;
+                        var cb = mouseHitBtn.OnClick;
                         try { cb?.Invoke(); }
                         catch (Exception ex) { ExpansionCore.Log.Error($"[NativeBlueprintUi] Button callback error: {ex}"); }
                     }
@@ -1114,6 +1255,72 @@ namespace BluePrinceExpansion
                 // On Royal-Scepter-style floating overlays, clicking anywhere off the buttons closes cleanly
                 CloseActiveModal();
             }
+        }
+
+        private static bool IsButtonSelectable(UiButtonBinding b)
+        {
+            return b != null && b.Enabled && b.Rect != null && b.Rect.gameObject.activeInHierarchy;
+        }
+
+        private static int FindFirstSelectableButtonIndex()
+        {
+            for (int i = 0; i < _activeButtons.Count; i++)
+            {
+                if (IsButtonSelectable(_activeButtons[i]))
+                    return i;
+            }
+            return _activeButtons.Count > 0 ? 0 : -1;
+        }
+
+        private static int StepModalButtonFocus(int currentIdx, Vector2Int dir)
+        {
+            int count = _activeButtons.Count;
+            if (count <= 1) return currentIdx;
+
+            var cur = _activeButtons[currentIdx];
+            Vector2 curPos = cur != null && cur.Rect != null ? cur.Rect.anchoredPosition : Vector2.zero;
+            Vector2 desired = new Vector2(dir.x, dir.y).normalized;
+
+            int bestIdx = -1;
+            float bestScore = float.MaxValue;
+            for (int i = 0; i < count; i++)
+            {
+                if (i == currentIdx || !IsButtonSelectable(_activeButtons[i])) continue;
+                Vector2 delta = _activeButtons[i].Rect.anchoredPosition - curPos;
+                float proj = Vector2.Dot(delta, desired);
+                if (proj <= 8f) continue;
+                float perp = Mathf.Abs(delta.x * desired.y - delta.y * desired.x);
+                float score = proj + perp * 2.2f;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    bestIdx = i;
+                }
+            }
+
+            if (bestIdx >= 0)
+                return bestIdx;
+
+            // Linear wrap fallback for 1D strips/stacks
+            int step = (dir.x > 0 || dir.y < 0) ? 1 : -1;
+            for (int offset = 1; offset < count; offset++)
+            {
+                int cand = (currentIdx + step * offset + count) % count;
+                if (IsButtonSelectable(_activeButtons[cand]))
+                    return cand;
+            }
+            return currentIdx;
+        }
+
+        private static int FindNextCycleableMoraJaiCorner(int start, int step)
+        {
+            for (int i = 1; i <= 4; i++)
+            {
+                int cand = ((start + step * i) % 4 + 4) % 4;
+                if (MoraJaiHouseManager.CanCycleUiCorner(cand))
+                    return cand;
+            }
+            return Mathf.Clamp(start, 0, 3);
         }
 
         private static void AttachMoraJaiInteractiveCorners(RawImage emblemImg, UiButtonBinding invokeBtn, TextMeshProUGUI footerTmp, CanvasGroup rightColumnCg)

@@ -77,6 +77,7 @@ namespace BluePrinceExpansion.Chess
         private void CheckTrackedSafeRubiesPickedUpToday()
         {
             EnsureWatchTowerRubyAnchorCached();
+            EnsureBombShelterRubyAnchorCached();
         }
 
         // --------------------------------------------------------------------

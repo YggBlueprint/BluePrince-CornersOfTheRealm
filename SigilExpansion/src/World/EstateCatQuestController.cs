@@ -628,7 +628,7 @@ namespace BluePrinceExpansion.World
                 includeLetterheadOnPage1: false,
                 envelopeCoverText: null,
                 hideEnvelopeStamp: true,
-                preferredFontHint: "handwritten",
+                preferredFontHint: "babbage",
                 fontSizeScale: 0.96f,
                 paperTint: new Color(0.96f, 0.93f, 0.85f, 1f),
                 inkColor: new Color(0.14f, 0.12f, 0.10f, 1f));
@@ -790,7 +790,9 @@ namespace BluePrinceExpansion.World
                         Input.GetKeyDown(KeyCode.Escape) ||
                         Input.GetKeyDown(KeyCode.Space) ||
                         Input.GetMouseButtonDown(0) ||
-                        Input.GetMouseButtonDown(1))
+                        Input.GetMouseButtonDown(1) ||
+                        BluePrinceFramework.Interaction.ExpansionInputService.IsUiConfirmDown() ||
+                        BluePrinceFramework.Interaction.ExpansionInputService.IsUiCancelDown())
                     {
                         DismissCatTerminalScreen();
                     }

@@ -1722,17 +1722,23 @@ namespace BluePrinceExpansion.World
             }
 
             bool hitCar = false;
-            if (Physics.Raycast(cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f)), out var hit, 4.2f, 1 << 10, QueryTriggerInteraction.Collide))
-            {
-                if (hit.transform != null && hit.transform.name == TagReddingtonCar)
-                    hitCar = true;
-            }
+            var carRay = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+            bool carRayHit = Physics.Raycast(carRay, out var hit, 4.2f, 1 << 10, QueryTriggerInteraction.Collide);
+            if (!carRayHit && BluePrinceFramework.Interaction.ExpansionInputService.IsControllerActive())
+                carRayHit = Physics.SphereCast(carRay, 0.24f, out hit, 4.2f, 1 << 10, QueryTriggerInteraction.Collide);
+            if (carRayHit && hit.transform != null && hit.transform.name == TagReddingtonCar)
+                hitCar = true;
 
             NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, hitCar, CarKeysCursorIndex);
+            if (hitCar)
+                BluePrinceFramework.Interaction.WorldHoverMagnet.SetActiveTarget(HoverCursorKey, hit.collider);
+            else
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
 
-            if (hitCar && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E)))
+            if (hitCar && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E) || BluePrinceFramework.Interaction.ExpansionInputService.IsWorldInteractDown()))
             {
                 NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
                 BeginReddingtonCarReturnSequence();
             }
         }
@@ -2054,7 +2060,8 @@ namespace BluePrinceExpansion.World
                 pages,
                 magnifiedSecrets: null,
                 magFov: 11.0f,
-                includeLetterheadOnPage1: true);
+                includeLetterheadOnPage1: true,
+                preferredFontHint: "babbage");
         }
 
         private static GameObject BuildAnneLicenseFollowUpDocument()
@@ -2072,7 +2079,8 @@ namespace BluePrinceExpansion.World
                 pages,
                 magnifiedSecrets: null,
                 magFov: 11.0f,
-                includeLetterheadOnPage1: true);
+                includeLetterheadOnPage1: true,
+                preferredFontHint: "babbage");
         }
 
 #if DEBUG

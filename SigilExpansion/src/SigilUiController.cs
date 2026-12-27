@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using BluePrinceFramework.Interaction;
+using BluePrinceFramework.UI;
 using BluePrinceRooms;
 using Il2Cpp;
+using Il2CppBluePrince.Inputs;
 using Il2CppTMPro;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -59,20 +62,35 @@ namespace BluePrinceExpansion
         {
             public RealmMetadata Meta;
             public Transform IconTransform;
+            public Vector3 OriginalLocalScale = Vector3.one;
+            public ControllerSelectable Selectable;
             public readonly List<Renderer> Renderers = new List<Renderer>();
             public readonly List<CachedMeshBound> MeshBounds = new List<CachedMeshBound>();
             public readonly List<SpriteRenderer> SpriteRenderers = new List<SpriteRenderer>();
             public readonly List<Color> OriginalSpriteColors = new List<Color>();
             public readonly List<TintMaterialSlot> MaterialSlots = new List<TintMaterialSlot>();
-            public int LastTintMode = -1; // 0 = original white, 1 = attuned gold, 2 = hovered vivid gold
+            public int LastTintMode = -1; // 0 = original white, 1 = attuned gold, 2 = hovered bright luminous gold
             public Rect LastScreenRect;
             public bool HasScreenRect;
         }
 
+        private sealed class BpProxySelectable
+        {
+            public GameObject Go;
+            public ControllerSelectable Selectable;
+            public Rect LastScreenRect;
+        }
+
+        private struct BottomNavEntry
+        {
+            public ControllerSelectable Selectable;
+            public float CenterX;
+        }
+
         private static Texture2D _texHoverGold;
         private static Texture2D _texAttunedGold;
-        private static readonly Color HoverGoldColor = new Color(1.00f, 0.88f, 0.28f, 1f);
-        private static readonly Color AttunedGoldColor = new Color(0.95f, 0.82f, 0.44f, 1f);
+        private static readonly Color HoverGoldColor = new Color(1.00f, 0.96f, 0.56f, 1f);
+        private static readonly Color AttunedGoldColor = new Color(0.92f, 0.78f, 0.36f, 1f);
 
         private static readonly List<HookedSigilIcon> _hookedSigils = new List<HookedSigilIcon>();
         private static bool _sigilsHooked;
@@ -81,11 +99,20 @@ namespace BluePrinceExpansion
 
         // Expansion Permanent Unlocks Blueprint strip (smaller icons to the left of the Sigils row)
         private static readonly List<World.PermanentUnlockDefinition> _unlockedPermBuffer = new List<World.PermanentUnlockDefinition>(8);
+        private static readonly List<BpProxySelectable> _permUnlockProxies = new List<BpProxySelectable>(8);
+        private static BpProxySelectable _mountHollyCrestProxy;
         private static string _hoveredPermUnlockId;
+        private static readonly List<BottomNavEntry> _bottomNavScratch = new List<BottomNavEntry>(20);
+        private static readonly List<BottomNavEntry> _vanillaPermAboveScratch = new List<BottomNavEntry>(8);
+        private static ControllerSelectable _cachedCallItADaySelectable;
+        private static ControllerSelectable _cachedOuterRoomSelectable;
+        private static bool _vanillaBpAnchorsCached;
+        private static int _lastExplicitNavSignature = -1;
 
         private static GameObject _envelope8Go;
         private static MeshRenderer _envelope8Renderer;
         private static Collider _envelope8Collider;
+        private static ControllerSelectable _envelope8Selectable;
         private static Action _envelope8OnClick;
 
         private static bool _mapTargetingActive;
@@ -94,6 +121,9 @@ namespace BluePrinceExpansion
         private static int _mapTargetStartFrame = -1;
         private static Func<string, bool> _mapTargetCallback;
         private static readonly Dictionary<Collider, int> _tileHoverColliders = new Dictionary<Collider, int>();
+        private static readonly List<(Collider Col, int TileNumber)> _tileHoverList = new List<(Collider, int)>(45);
+        private static int _mapTargetControllerTile = -1; // 1..45 or 0 = Reddington thumbnail
+        private static bool _mapTargetUsingController;
 
         public void Initialize(HarmonyLib.Harmony harmony)
         {
@@ -121,10 +151,21 @@ namespace BluePrinceExpansion
                 _hookedSigils.Clear();
                 _hoveredSigil = null;
                 _hoveredPermUnlockId = null;
+                _vanillaBpAnchorsCached = false;
+                _cachedCallItADaySelectable = null;
+                _cachedOuterRoomSelectable = null;
+                _vanillaPermAboveScratch.Clear();
+                _lastExplicitNavSignature = -1;
                 _envelope8Go = null;
                 _envelope8Renderer = null;
                 _envelope8Collider = null;
+                _envelope8Selectable = null;
+                _permUnlockProxies.Clear();
+                _mountHollyCrestProxy = null;
                 _tileHoverColliders.Clear();
+                _tileHoverList.Clear();
+                _mapTargetControllerTile = -1;
+                _mapTargetUsingController = false;
                 _mapTargetingActive = false;
                 _mapTargetingUseCustomCursor = false;
                 _mapTargetingCloseBlueprintOnConsume = true;
@@ -238,6 +279,10 @@ namespace BluePrinceExpansion
             _mapTargetStartFrame = Time.frameCount;
 
             EnsureTileHoverColliders(bpGo);
+            _mapTargetUsingController = ExpansionInputService.IsControllerActive();
+            _mapTargetControllerTile = _mapTargetUsingController ? FindDefaultActiveTileNumber() : -1;
+            ControllerFocusBlocker.SetBlocked(MapTargetingEscapeLockKey, true);
+            ExpansionInputService.ResetNavigationRepeat();
             NativeBlueprintUi.SetVanillaMenuLock(MapTargetingEscapeLockKey, true, blockEscape: true, blockTab: false, pauseBlueprintMenu: true);
             NativeBlueprintUi.ShowTopBanner(bannerText ?? "CHOOSE A DRAFTED ROOM UPON THE BLUEPRINT");
             if (useCoraricaScrollCursor)
@@ -254,6 +299,9 @@ namespace BluePrinceExpansion
             _mapTargetingCloseBlueprintOnConsume = true;
             _mapTargetStartFrame = -1;
             _mapTargetCallback = null;
+            _mapTargetControllerTile = -1;
+            _mapTargetUsingController = false;
+            ControllerFocusBlocker.SetBlocked(MapTargetingEscapeLockKey, false);
             NativeBlueprintUi.SetVanillaMenuLock(MapTargetingEscapeLockKey, false);
             NativeBlueprintUi.HideTopBanner();
             NativeBlueprintUi.HideReddingtonGlideThumbnail();
@@ -489,7 +537,9 @@ namespace BluePrinceExpansion
                 var entry = new HookedSigilIcon
                 {
                     Meta = meta,
-                    IconTransform = iconTf
+                    IconTransform = iconTf,
+                    OriginalLocalScale = iconTf.localScale,
+                    Selectable = BlueprintSelectorBridge.EnsureRegistered(iconTf.gameObject, new Vector3(1.85f, 1.85f, 0.40f))
                 };
 
                 var renderers = iconTf.GetComponentsInChildren<Renderer>(true);
@@ -607,6 +657,11 @@ namespace BluePrinceExpansion
             if (h == null || h.LastTintMode == mode) return;
             h.LastTintMode = mode;
 
+            if (h.IconTransform != null)
+            {
+                h.IconTransform.localScale = h.OriginalLocalScale;
+            }
+
             EnsureSwatchTextures();
             bool useOrig = (mode == 0);
             Color target = mode == 2 ? HoverGoldColor : (mode == 1 ? AttunedGoldColor : Color.white);
@@ -635,7 +690,7 @@ namespace BluePrinceExpansion
                 if (slot.HasFaceColor)
                     slot.Mat.SetColor("_FaceColor", useOrig ? slot.OriginalColor : target);
                 if (slot.HasEmission)
-                    slot.Mat.SetColor("_EmissionColor", useOrig ? slot.OriginalEmission : target * 0.65f);
+                    slot.Mat.SetColor("_EmissionColor", useOrig ? slot.OriginalEmission : target * (mode == 2 ? 1.25f : 0.65f));
             }
         }
 
@@ -647,6 +702,11 @@ namespace BluePrinceExpansion
                 if (h.IconTransform == null) continue;
 
                 bool active = SigilManager.IsEquipped(h.Meta.Id);
+                if (h.Selectable != null)
+                {
+                    h.Selectable.CanSelect = active;
+                    h.Selectable.CanNavigate = active;
+                }
                 bool hovered = active && (h == _hoveredSigil);
                 int mode = hovered ? 2 : (active ? 1 : 0);
                 ApplySigilTint(h, mode);
@@ -745,11 +805,11 @@ namespace BluePrinceExpansion
 
                 if (!h.HasScreenRect)
                 {
-                    NativeBlueprintUi.SetSigilIndicator(i, default, false, null);
+                    NativeBlueprintUi.SetSigilIndicator(i, default, false, null, false);
                     continue;
                 }
 
-                NativeBlueprintUi.SetSigilIndicator(i, h.LastScreenRect, active, null);
+                NativeBlueprintUi.SetSigilIndicator(i, h.LastScreenRect, active, null, hovered);
             }
         }
 
@@ -758,7 +818,8 @@ namespace BluePrinceExpansion
             Vector2 mouse = new Vector2(Input.mousePosition.x, Input.mousePosition.y);
             float pad = Mathf.Max(5f, Screen.height * 0.006f);
 
-            HookedSigilIcon hitSigil = null;
+            HookedSigilIcon mouseHitSigil = null;
+            HookedSigilIcon ctrlHitSigil = null;
             float bestDist = float.MaxValue;
 
             // 1. Project screen-space bounds for all visible Sigil icons (for row anchoring),
@@ -767,8 +828,16 @@ namespace BluePrinceExpansion
             {
                 var h = _hookedSigils[i];
                 h.HasScreenRect = TryComputeSigilScreenRect(h, out h.LastScreenRect);
-                if (!h.HasScreenRect) continue;
-                if (!SigilManager.IsEquipped(h.Meta.Id)) continue;
+                bool eq = SigilManager.IsEquipped(h.Meta.Id);
+                if (h.Selectable != null)
+                {
+                    h.Selectable.CanSelect = eq && h.HasScreenRect;
+                    h.Selectable.CanNavigate = eq && h.HasScreenRect;
+                }
+                if (!h.HasScreenRect || !eq) continue;
+
+                if (ctrlHitSigil == null && BlueprintSelectorBridge.IsSelected(h.Selectable))
+                    ctrlHitSigil = h;
 
                 Rect r = h.LastScreenRect;
                 if (mouse.x >= r.xMin - pad && mouse.x <= r.xMax + pad &&
@@ -778,21 +847,30 @@ namespace BluePrinceExpansion
                     if (d < bestDist)
                     {
                         bestDist = d;
-                        hitSigil = h;
+                        mouseHitSigil = h;
                     }
                 }
             }
+            HookedSigilIcon hitSigil = mouseHitSigil ?? ctrlHitSigil;
 
             // 2. Render & hit-test Expansion Permanent Unlocks (smaller crisp white icons to the LEFT of the Sigil icons!)
-            World.PermanentUnlockDefinition hitPerm = TickExpansionPermanentUnlockIcons(mouse, pad);
+            World.PermanentUnlockDefinition mouseHitPerm = TickExpansionPermanentUnlockIcons(mouse, pad, out World.PermanentUnlockDefinition ctrlHitPerm);
+            World.PermanentUnlockDefinition hitPerm = mouseHitPerm ?? ctrlHitPerm;
 
             // 2b. Render & hit-test the permanent Crest of Mount Holly relic to the RIGHT of the 8 Sigils!
-            bool hitMountHollyCrest = TickMountHollyCrestIcon(mouse, pad);
+            bool mouseHitMountHollyCrest = TickMountHollyCrestIcon(mouse, pad, out bool ctrlHitMountHollyCrest);
+            bool hitMountHollyCrest = mouseHitMountHollyCrest || ctrlHitMountHollyCrest;
+
+            // 2c. Keep bottom-row Blueprint explicit controller navigation ordered strictly left-to-right
+            SyncBottomRowExplicitNavigation();
 
             // 3. Check optional 8th Red Envelope collider if neither Sigil nor Permanent Unlock nor Crest was hovered
-            bool hitEnvelope8 = false;
+            bool mouseHitEnvelope8 = false;
+            bool ctrlHitEnvelope8 = false;
             if (hitSigil == null && hitPerm == null && !hitMountHollyCrest && _envelope8Collider != null && _envelope8Go != null && _envelope8Go.activeInHierarchy)
             {
+                ctrlHitEnvelope8 = BlueprintSelectorBridge.IsSelected(_envelope8Selectable);
+
                 var uiCam = NativeBlueprintUi.GetCameraForLayer(_envelope8Go.layer);
                 if (uiCam != null)
                 {
@@ -802,12 +880,13 @@ namespace BluePrinceExpansion
                     {
                         if (hits[i].collider == _envelope8Collider)
                         {
-                            hitEnvelope8 = true;
+                            mouseHitEnvelope8 = true;
                             break;
                         }
                     }
                 }
             }
+            bool hitEnvelope8 = mouseHitEnvelope8 || ctrlHitEnvelope8;
 
             _hoveredSigil = hitSigil;
             _hoveredPermUnlockId = hitPerm != null ? hitPerm.Id : null;
@@ -815,34 +894,31 @@ namespace BluePrinceExpansion
             // Swap Blueprint arrow pointer (1-CURSOR) to native base-game hand (5-POINTER) when hovering clickable icons
             NativeBlueprintUi.SetBlueprintHoverCursor(BlueprintHoverCursorKey, hitSigil != null || hitPerm != null || hitMountHollyCrest || hitEnvelope8);
 
-            if (hitSigil != null)
+            bool mouseClick = Input.GetMouseButtonDown(0);
+            bool ctrlConfirm = ExpansionInputService.IsUiConfirmDown();
+            if (mouseHitSigil != null && mouseClick)
             {
-                // Native Blueprint standard: subtle in-place icon highlight only — zero floating hover tooltip boxes!
-                if (Input.GetMouseButtonDown(0))
-                {
-                    OpenSigilInspect(hitSigil.Meta.Id);
-                }
+                OpenSigilInspect(mouseHitSigil.Meta.Id);
             }
-            else if (hitPerm != null)
+            else if (ctrlHitSigil != null && ctrlConfirm)
             {
-                if (Input.GetMouseButtonDown(0))
-                {
-                    World.PermanentUnlockManager.OpenInspectOverlay(hitPerm);
-                }
+                OpenSigilInspect(ctrlHitSigil.Meta.Id);
             }
-            else if (hitMountHollyCrest)
+            else if (mouseHitPerm != null && mouseClick)
             {
-                if (Input.GetMouseButtonDown(0))
-                {
-                    OpenMountHollyCrestInspect();
-                }
+                World.PermanentUnlockManager.OpenInspectOverlay(mouseHitPerm);
             }
-            else if (hitEnvelope8 && _envelope8Go != null)
+            else if (ctrlHitPerm != null && ctrlConfirm)
             {
-                if (Input.GetMouseButtonDown(0))
-                {
-                    try { _envelope8OnClick?.Invoke(); } catch { /* ignore */ }
-                }
+                World.PermanentUnlockManager.OpenInspectOverlay(ctrlHitPerm);
+            }
+            else if ((mouseHitMountHollyCrest && mouseClick) || (ctrlHitMountHollyCrest && ctrlConfirm))
+            {
+                OpenMountHollyCrestInspect();
+            }
+            else if (_envelope8Go != null && ((mouseHitEnvelope8 && mouseClick) || (ctrlHitEnvelope8 && ctrlConfirm)))
+            {
+                try { _envelope8OnClick?.Invoke(); } catch { /* ignore */ }
             }
         }
 
@@ -858,19 +934,201 @@ namespace BluePrinceExpansion
         }
 #endif
 
-        private static World.PermanentUnlockDefinition TickExpansionPermanentUnlockIcons(Vector2 mouse, float pad)
+        private static BpProxySelectable EnsureBpProxy(ref BpProxySelectable proxy, string name)
         {
+            if (proxy != null && proxy.Go != null && proxy.Selectable != null)
+                return proxy;
+
+            var bpGo = NativeBlueprintUi.BlueprintMenuGo;
+            if (bpGo == null) return null;
+
+            var go = new GameObject(name);
+            go.transform.SetParent(bpGo.transform, false);
+            go.layer = 10;
+            var sel = BlueprintSelectorBridge.EnsureRegistered(go, new Vector3(0.32f, 0.32f, 0.25f));
+            proxy = new BpProxySelectable { Go = go, Selectable = sel };
+            return proxy;
+        }
+
+        private static void SyncBpProxyWorldPos(BpProxySelectable proxy, Rect screenRectPx, bool active)
+        {
+            if (proxy == null || proxy.Go == null || proxy.Selectable == null) return;
+            proxy.Selectable.CanSelect = active;
+            proxy.Selectable.CanNavigate = active;
+            if (proxy.Go.activeSelf != active)
+                proxy.Go.SetActive(active);
+            if (!active) return;
+
+            proxy.LastScreenRect = screenRectPx;
+            var uiCam = NativeBlueprintUi.UiCamera;
+            if (uiCam == null) return;
+
+            // Match the camera depth of the Sigils container so ControllerSelector positional navigation sits on the exact same plane
+            float depth = 10f;
+            var sc = NativeBlueprintUi.SigilsContainerGo;
+            if (sc != null)
+            {
+                Vector3 sp = uiCam.WorldToScreenPoint(sc.transform.position);
+                if (sp.z > 0.2f) depth = sp.z;
+            }
+            BlueprintSelectorBridge.SetProxyWorldRect(proxy.Selectable, uiCam, screenRectPx, depth);
+        }
+
+        private static void EnsureVanillaBpAnchorsCached()
+        {
+            if (_vanillaBpAnchorsCached) return;
+            var bpGo = NativeBlueprintUi.BlueprintMenuGo;
+            var uiCam = NativeBlueprintUi.UiCamera;
+            if (bpGo == null || uiCam == null) return;
+
+            _vanillaBpAnchorsCached = true;
+            _vanillaPermAboveScratch.Clear();
+            _cachedCallItADaySelectable = null;
+            _cachedOuterRoomSelectable = null;
+
+            try
+            {
+                var bpSel = BlueprintSelectorBridge.GetBlueprintSelector();
+                var sels = bpSel != null ? bpSel.Selectables : null;
+                if (sels != null)
+                {
+                    for (int i = 0; i < sels.Length; i++)
+                    {
+                        var s = sels[i];
+                        if (s == null || s.gameObject == null) continue;
+                        string n = s.gameObject.name;
+                        if (n.IndexOf("Call It A Day", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            n.IndexOf("CALL IT", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            _cachedCallItADaySelectable = s;
+                        }
+                        else if (string.Equals(n, "OUTER ROOM", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _cachedOuterRoomSelectable = s;
+                        }
+                    }
+                }
+
+                var permRoot = bpGo.transform.Find("PERMANENT ADDITIONS");
+                if (permRoot != null)
+                {
+                    var permSels = permRoot.GetComponentsInChildren<ControllerSelectable>(true);
+                    for (int i = 0; i < permSels.Length; i++)
+                    {
+                        var ps = permSels[i];
+                        if (ps == null || ps.gameObject == null) continue;
+                        Vector3 sp = uiCam.WorldToScreenPoint(ps.transform.position);
+                        _vanillaPermAboveScratch.Add(new BottomNavEntry { Selectable = ps, CenterX = sp.x });
+                    }
+                }
+            }
+            catch { /* non-fatal */ }
+        }
+
+        private static ControllerSelectable FindNearestVanillaPermAbove(float targetScreenX)
+        {
+            EnsureVanillaBpAnchorsCached();
+            ControllerSelectable best = null;
+            float bestDx = float.MaxValue;
+            for (int i = 0; i < _vanillaPermAboveScratch.Count; i++)
+            {
+                var e = _vanillaPermAboveScratch[i];
+                if (e.Selectable == null || !e.Selectable.gameObject.activeInHierarchy || !e.Selectable.CanSelect)
+                    continue;
+                float dx = Mathf.Abs(e.CenterX - targetScreenX);
+                if (dx < bestDx)
+                {
+                    bestDx = dx;
+                    best = e.Selectable;
+                }
+            }
+            return best;
+        }
+
+        private static void SyncBottomRowExplicitNavigation()
+        {
+            _bottomNavScratch.Clear();
+            int sig = 17;
+
+            // 1. Unlocked Expansion Permanent Unlocks (visually ordered left-to-right via CenterX sort below)
+            for (int i = 0; i < _permUnlockProxies.Count; i++)
+            {
+                var p = _permUnlockProxies[i];
+                if (p?.Selectable == null || p.Go == null || !p.Go.activeInHierarchy || !p.Selectable.CanSelect)
+                    continue;
+                _bottomNavScratch.Add(new BottomNavEntry { Selectable = p.Selectable, CenterX = p.LastScreenRect.center.x });
+                sig = sig * 31 + (i + 101);
+            }
+
+            // 2. Equipped Realm Sigils (0..7)
+            for (int i = 0; i < _hookedSigils.Count; i++)
+            {
+                var h = _hookedSigils[i];
+                if (h?.Selectable == null || !h.HasScreenRect || !h.Selectable.CanSelect)
+                    continue;
+                _bottomNavScratch.Add(new BottomNavEntry { Selectable = h.Selectable, CenterX = h.LastScreenRect.center.x });
+                sig = sig * 31 + (i + 201);
+            }
+
+            // 3. Forged & Equipped Mount Holly Crest (to the right of Nuance)
+            if (_mountHollyCrestProxy?.Selectable != null && _mountHollyCrestProxy.Go != null &&
+                _mountHollyCrestProxy.Go.activeInHierarchy && _mountHollyCrestProxy.Selectable.CanSelect)
+            {
+                _bottomNavScratch.Add(new BottomNavEntry
+                {
+                    Selectable = _mountHollyCrestProxy.Selectable,
+                    CenterX = _mountHollyCrestProxy.LastScreenRect.center.x
+                });
+                sig = sig * 31 + 301;
+            }
+
+            int n = _bottomNavScratch.Count;
+            if (n == 0 || sig == _lastExplicitNavSignature)
+                return;
+            _lastExplicitNavSignature = sig;
+
+            // Insertion sort strictly left-to-right by screen CenterX (zero GC allocations)
+            for (int i = 1; i < n; i++)
+            {
+                var key = _bottomNavScratch[i];
+                int j = i - 1;
+                while (j >= 0 && _bottomNavScratch[j].CenterX > key.CenterX)
+                {
+                    _bottomNavScratch[j + 1] = _bottomNavScratch[j];
+                    j--;
+                }
+                _bottomNavScratch[j + 1] = key;
+            }
+
+            EnsureVanillaBpAnchorsCached();
+            for (int i = 0; i < n; i++)
+            {
+                var cur = _bottomNavScratch[i];
+                ControllerSelectable left = i > 0 ? _bottomNavScratch[i - 1].Selectable : _cachedOuterRoomSelectable;
+                ControllerSelectable right = (i + 1 < n) ? _bottomNavScratch[i + 1].Selectable : _cachedCallItADaySelectable;
+                ControllerSelectable up = FindNearestVanillaPermAbove(cur.CenterX);
+                BlueprintSelectorBridge.SetExplicitNavigation(cur.Selectable, up, null, left, right, useExplicit: true);
+            }
+        }
+
+        private static World.PermanentUnlockDefinition TickExpansionPermanentUnlockIcons(Vector2 mouse, float pad, out World.PermanentUnlockDefinition ctrlHoveredDef)
+        {
+            ctrlHoveredDef = null;
             World.PermanentUnlockManager.GetUnlockedDefinitions(_unlockedPermBuffer);
             int count = _unlockedPermBuffer.Count;
             if (count == 0)
             {
                 NativeBlueprintUi.HidePermanentUnlockIconsFrom(0);
+                for (int i = 0; i < _permUnlockProxies.Count; i++)
+                    SyncBpProxyWorldPos(_permUnlockProxies[i], default, false);
                 return null;
             }
 
             if (!TryComputeSigilRowAnchor(out float minSigilX, out _, out float sigilCenterY, out float sigilHeight))
             {
                 NativeBlueprintUi.HidePermanentUnlockIconsFrom(0);
+                for (int i = 0; i < _permUnlockProxies.Count; i++)
+                    SyncBpProxyWorldPos(_permUnlockProxies[i], default, false);
                 return null;
             }
 
@@ -882,18 +1140,33 @@ namespace BluePrinceExpansion
                 ? iconSize + Mathf.Max(7f, iconSize * 0.22f)
                 : iconSize + Mathf.Max(10f, iconSize * 0.30f);
 
-            World.PermanentUnlockDefinition hoveredDef = null;
+            World.PermanentUnlockDefinition mouseHoveredDef = null;
             float bestDist = float.MaxValue;
+
+            while (_permUnlockProxies.Count < count)
+            {
+                BpProxySelectable p = null;
+                EnsureBpProxy(ref p, $"CotR_BpPermProxy_{_permUnlockProxies.Count}");
+                _permUnlockProxies.Add(p);
+            }
 
             for (int i = 0; i < count; i++)
             {
                 var def = _unlockedPermBuffer[i];
                 var iconTex = NativeBlueprintUi.LoadEmbeddedPermanentUnlockPng(def.IconResourceName);
-                if (iconTex == null) continue;
+                if (iconTex == null)
+                {
+                    SyncBpProxyWorldPos(_permUnlockProxies[i], default, false);
+                    continue;
+                }
 
                 float cx = minSigilX - gapFromSigils - iconSize * 0.5f - i * stride;
                 float cy = sigilCenterY;
                 Rect r = new Rect(cx - iconSize * 0.5f, cy - iconSize * 0.5f, iconSize, iconSize);
+                SyncBpProxyWorldPos(_permUnlockProxies[i], r, true);
+
+                if (ctrlHoveredDef == null && _permUnlockProxies[i] != null && BlueprintSelectorBridge.IsSelected(_permUnlockProxies[i].Selectable))
+                    ctrlHoveredDef = def;
 
                 bool isHit = mouse.x >= r.xMin - pad && mouse.x <= r.xMax + pad &&
                              mouse.y >= r.yMin - pad && mouse.y <= r.yMax + pad;
@@ -903,16 +1176,20 @@ namespace BluePrinceExpansion
                     if (d < bestDist)
                     {
                         bestDist = d;
-                        hoveredDef = def;
+                        mouseHoveredDef = def;
                     }
                 }
 
-                bool hoveredVisual = hoveredDef == def || string.Equals(_hoveredPermUnlockId, def.Id, StringComparison.OrdinalIgnoreCase);
+                var visualWinner = mouseHoveredDef ?? ctrlHoveredDef;
+                bool hoveredVisual = visualWinner == def || string.Equals(_hoveredPermUnlockId, def.Id, StringComparison.OrdinalIgnoreCase);
                 NativeBlueprintUi.SetPermanentUnlockIcon(i, r, iconTex, hoveredVisual);
             }
 
             NativeBlueprintUi.HidePermanentUnlockIconsFrom(count);
+            for (int i = count; i < _permUnlockProxies.Count; i++)
+                SyncBpProxyWorldPos(_permUnlockProxies[i], default, false);
 
+            var hoveredDef = mouseHoveredDef ?? ctrlHoveredDef;
             // Second pass: ensure hover visual state matches exact single winner this frame
             if (hoveredDef != null)
             {
@@ -939,20 +1216,23 @@ namespace BluePrinceExpansion
                 }
             }
 
-            return hoveredDef;
+            return mouseHoveredDef;
         }
 
-        private static bool TickMountHollyCrestIcon(Vector2 mouse, float pad)
+        private static bool TickMountHollyCrestIcon(Vector2 mouse, float pad, out bool ctrlHovered)
         {
+            ctrlHovered = false;
             if (!ExpansionSaveState.Current.MountHollyCrestForged)
             {
                 NativeBlueprintUi.HideMountHollyCrestIcon();
+                SyncBpProxyWorldPos(_mountHollyCrestProxy, default, false);
                 return false;
             }
 
             if (!TryComputeSigilRowAnchor(out _, out float maxSigilX, out float sigilCenterY, out float sigilHeight))
             {
                 NativeBlueprintUi.HideMountHollyCrestIcon();
+                SyncBpProxyWorldPos(_mountHollyCrestProxy, default, false);
                 return false;
             }
 
@@ -960,6 +1240,7 @@ namespace BluePrinceExpansion
             if (iconTex == null)
             {
                 NativeBlueprintUi.HideMountHollyCrestIcon();
+                SyncBpProxyWorldPos(_mountHollyCrestProxy, default, false);
                 return false;
             }
 
@@ -979,15 +1260,20 @@ namespace BluePrinceExpansion
             Rect r = new Rect(cx - crestSize * 0.5f, cy - crestSize * 0.5f, crestSize, crestSize);
 
             bool active = SigilManager.IsMountHollyCrestEquipped();
-            bool hovered = active &&
-                           mouse.x >= r.xMin - pad && mouse.x <= r.xMax + pad &&
-                           mouse.y >= r.yMin - pad && mouse.y <= r.yMax + pad;
+            EnsureBpProxy(ref _mountHollyCrestProxy, "CotR_BpMountHollyCrestProxy");
+            SyncBpProxyWorldPos(_mountHollyCrestProxy, r, active);
+
+            ctrlHovered = active && _mountHollyCrestProxy != null && BlueprintSelectorBridge.IsSelected(_mountHollyCrestProxy.Selectable);
+            bool mouseHovered = active &&
+                                mouse.x >= r.xMin - pad && mouse.x <= r.xMax + pad &&
+                                mouse.y >= r.yMin - pad && mouse.y <= r.yMax + pad;
+            bool hovered = mouseHovered || ctrlHovered;
             NativeBlueprintUi.SetMountHollyCrestIcon(r, iconTex, active, hovered);
 
             // Match the exact gold underline bar + diamond pip baseline used by the 8 Sanctum Sigils!
             Rect indicatorRect = new Rect(r.x, sigilCenterY - sigilHeight * 0.5f, r.width, sigilHeight);
-            NativeBlueprintUi.SetSigilIndicator(8, indicatorRect, active, null);
-            return hovered;
+            NativeBlueprintUi.SetSigilIndicator(8, indicatorRect, active, null, hovered);
+            return mouseHovered;
         }
 
         private static void OpenMountHollyCrestInspect(bool closeWhenBlueprintCloses = true)
@@ -1263,16 +1549,105 @@ namespace BluePrinceExpansion
 
                 var col = ch.GetComponent<Collider>();
                 if (col == null) col = ch.GetComponentInChildren<Collider>(true);
-                if (col != null) _tileHoverColliders[col] = idx;
+                if (col != null)
+                {
+                    _tileHoverColliders[col] = idx;
+                    _tileHoverList.Add((col, idx));
+                }
             }
+        }
+
+        private static bool IsMapTileSelectable(int tileNumber, out Collider col)
+        {
+            col = null;
+            for (int i = 0; i < _tileHoverList.Count; i++)
+            {
+                if (_tileHoverList[i].TileNumber == tileNumber)
+                {
+                    var c = _tileHoverList[i].Col;
+                    if (c != null && c.enabled && c.gameObject.activeInHierarchy)
+                    {
+                        col = c;
+                        return true;
+                    }
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        private static int FindDefaultActiveTileNumber()
+        {
+            // Prefer Entrance Hall (C1 = tile 3) if active, else first active tile
+            if (IsMapTileSelectable(3, out _)) return 3;
+            for (int i = 0; i < _tileHoverList.Count; i++)
+            {
+                var c = _tileHoverList[i].Col;
+                if (c != null && c.enabled && c.gameObject.activeInHierarchy)
+                    return _tileHoverList[i].TileNumber;
+            }
+            return -1;
+        }
+
+        private static int StepMapTargetTile(int currentTile, Vector2Int dir)
+        {
+            bool hasReddington = NativeBlueprintUi.IsReddingtonGlideThumbnailActive;
+
+            // Moving down from Reddington thumbnail returns to top-most active tile
+            if (currentTile == 0)
+            {
+                if (dir.y < 0)
+                {
+                    for (int row = 8; row >= 0; row--)
+                    {
+                        for (int col = 2; col < 5; col++)
+                            if (IsMapTileSelectable(row * 5 + col + 1, out _)) return row * 5 + col + 1;
+                        for (int col = 1; col >= 0; col--)
+                            if (IsMapTileSelectable(row * 5 + col + 1, out _)) return row * 5 + col + 1;
+                    }
+                }
+                return 0;
+            }
+
+            if (currentTile < 1 || currentTile > 45)
+                return FindDefaultActiveTileNumber();
+
+            int curCol = (currentTile - 1) % 5;
+            int curRow = (currentTile - 1) / 5;
+
+            int bestTile = -1;
+            float bestScore = float.MaxValue;
+            Vector2 desired = new Vector2(dir.x, dir.y).normalized;
+
+            for (int i = 0; i < _tileHoverList.Count; i++)
+            {
+                var item = _tileHoverList[i];
+                if (item.TileNumber == currentTile) continue;
+                if (item.Col == null || !item.Col.enabled || !item.Col.gameObject.activeInHierarchy) continue;
+
+                int tc = (item.TileNumber - 1) % 5;
+                int tr = (item.TileNumber - 1) / 5;
+                Vector2 delta = new Vector2(tc - curCol, tr - curRow);
+                float proj = Vector2.Dot(delta, desired);
+                if (proj <= 0.1f) continue;
+
+                float perp = Mathf.Abs(delta.x * desired.y - delta.y * desired.x);
+                float score = proj + perp * 2.5f;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    bestTile = item.TileNumber;
+                }
+            }
+
+            if (bestTile > 0) return bestTile;
+            if (dir.y > 0 && hasReddington) return 0;
+            return currentTile;
         }
 
         private static void TickBlueprintMapTargeting()
         {
-            if (_mapTargetingUseCustomCursor)
-                NativeBlueprintUi.TickParagliderMapCursor();
-
-            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1))
+            if (ExpansionInputService.IsUiCancelDown())
             {
                 CancelBlueprintMapTargeting(restoreBlueprintPointer: true);
                 return;
@@ -1281,6 +1656,74 @@ namespace BluePrinceExpansion
             // Ignore the same-frame click that activated map targeting from the inspect overlay button
             if (Time.frameCount == _mapTargetStartFrame)
                 return;
+
+            Vector2Int nav = ExpansionInputService.GetNavigationPulse(includeKeyboardArrows: true);
+            bool mouseMoved = ExpansionInputService.DidMouseMoveThisFrame();
+            if (nav != Vector2Int.zero)
+                _mapTargetUsingController = true;
+            else if (mouseMoved && !ExpansionInputService.IsControllerActive())
+                _mapTargetUsingController = false;
+
+            if (_mapTargetUsingController)
+            {
+                if (_mapTargetControllerTile < 0 || (_mapTargetControllerTile > 0 && !IsMapTileSelectable(_mapTargetControllerTile, out _)))
+                    _mapTargetControllerTile = FindDefaultActiveTileNumber();
+                if (_mapTargetControllerTile == 0 && !NativeBlueprintUi.IsReddingtonGlideThumbnailActive)
+                    _mapTargetControllerTile = FindDefaultActiveTileNumber();
+
+                if (nav != Vector2Int.zero)
+                    _mapTargetControllerTile = StepMapTargetTile(_mapTargetControllerTile, nav);
+
+                if (NativeBlueprintUi.IsReddingtonGlideThumbnailActive)
+                    NativeBlueprintUi.SetReddingtonGlideThumbnailHighlighted(_mapTargetControllerTile == 0);
+
+                if (_mapTargetingUseCustomCursor)
+                {
+                    if (_mapTargetControllerTile == 0 && NativeBlueprintUi.IsReddingtonGlideThumbnailActive)
+                    {
+                        NativeBlueprintUi.SetParagliderMapCursorScreenPos(NativeBlueprintUi.GetReddingtonGlideThumbnailScreenCenter());
+                    }
+                    else if (_mapTargetControllerTile > 0 && IsMapTileSelectable(_mapTargetControllerTile, out Collider focusCol))
+                    {
+                        var uiCamForPos = NativeBlueprintUi.UiCamera;
+                        if (uiCamForPos != null)
+                        {
+                            Vector3 sp = uiCamForPos.WorldToScreenPoint(focusCol.bounds.center);
+                            NativeBlueprintUi.SetParagliderMapCursorScreenPos(new Vector2(sp.x, sp.y));
+                        }
+                    }
+                }
+
+                if (ExpansionInputService.IsUiConfirmDown())
+                {
+                    if (_mapTargetControllerTile == 0 && NativeBlueprintUi.TriggerReddingtonGlideThumbnail())
+                    {
+                        CancelBlueprintMapTargeting(restoreBlueprintPointer: false);
+                        NativeBlueprintUi.CloseVanillaBlueprintMenu();
+                        return;
+                    }
+                    if (_mapTargetControllerTile >= 1 && _mapTargetControllerTile <= 45)
+                    {
+                        int zeroIdx = _mapTargetControllerTile - 1;
+                        char colChar = (char)('A' + Mathf.Clamp(zeroIdx % 5, 0, 4));
+                        string coord = $"{colChar}{(zeroIdx / 5) + 1}";
+                        bool closeOnConsume = _mapTargetingCloseBlueprintOnConsume;
+                        bool consumed = _mapTargetCallback != null && _mapTargetCallback(coord);
+                        if (consumed)
+                        {
+                            CancelBlueprintMapTargeting(restoreBlueprintPointer: !closeOnConsume);
+                            if (closeOnConsume)
+                                NativeBlueprintUi.CloseVanillaBlueprintMenu();
+                            return;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                if (_mapTargetingUseCustomCursor)
+                    NativeBlueprintUi.TickParagliderMapCursor();
+            }
 
             if (NativeBlueprintUi.TickReddingtonGlideThumbnail())
             {
@@ -1364,6 +1807,7 @@ namespace BluePrinceExpansion
             }
 
             _envelope8Renderer = _envelope8Go.GetComponent<MeshRenderer>();
+            _envelope8Selectable = BlueprintSelectorBridge.EnsureRegistered(_envelope8Go, new Vector3(1.0f, 0.7f, 0.4f));
             SyncEighthRedEnvelopeVisibility(NativeBlueprintUi.IsBlueprintMenuVisibleOnScreen());
         }
 
@@ -1375,6 +1819,11 @@ namespace BluePrinceExpansion
                 _envelope8Renderer.enabled = show;
             if (_envelope8Collider != null && _envelope8Collider.enabled != show)
                 _envelope8Collider.enabled = show;
+            if (_envelope8Selectable != null)
+            {
+                _envelope8Selectable.CanSelect = show;
+                _envelope8Selectable.CanNavigate = show;
+            }
         }
 
         public static MoraJaiColor[] GetLiveMoraJaiCorners()

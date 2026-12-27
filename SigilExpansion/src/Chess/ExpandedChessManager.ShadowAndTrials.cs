@@ -568,7 +568,9 @@ namespace BluePrinceExpansion.Chess
                     }
 
                     if (elapsed >= RookEndScreenContinueDelay &&
-                        (Input.anyKeyDown || Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1)))
+                        (Input.anyKeyDown || Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1) ||
+                         BluePrinceFramework.Interaction.ExpansionInputService.IsUiConfirmDown() ||
+                         BluePrinceFramework.Interaction.ExpansionInputService.IsUiCancelDown()))
                     {
                         BeginRookEndScreenDismiss(now);
                     }

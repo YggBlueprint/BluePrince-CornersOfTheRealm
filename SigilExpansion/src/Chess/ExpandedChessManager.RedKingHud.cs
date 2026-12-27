@@ -63,7 +63,16 @@ namespace BluePrinceExpansion.Chess
             new Dictionary<int, PendingCrownRubyPickup>(8);
         private static readonly HashSet<int> _suppressGemUpdateEventRubyIds = new HashSet<int>();
         private readonly List<SafeRubyAnchor> _safeRubyAnchorsToday = new List<SafeRubyAnchor>(10);
-        private bool _watchTowerAnchorCheckedToday;
+        private Transform _watchTowerAnchorTf;
+        private Transform _bombShelterAnchorTf;
+        private FsmGameObject _cachedShelterSafeVar;
+        private bool _shelterSafeVarResolved;
+
+        // Verified canonical world coordinates of the two below-ground safe ruby spawners
+        // (separated by ~83 m: Watch Tower sits under the Manor at (20.26, -5.53, 74.74);
+        // Bomb Shelter sits beneath the Outer Room West of the Manor at (-36.61, -8.85, 13.78)).
+        private static readonly Vector3 WatchTowerCanonicalRubyPos = new Vector3(20.261f, -5.534f, 74.740f);
+        private static readonly Vector3 BombShelterCanonicalRubyPos = new Vector3(-36.61f, -8.85f, 13.78f);
 
         // Native Layer-23 HUD counter (container under /__SYSTEM/HUD matching Gems/Keys/Gold/Bones,
         // positioned cleanly in /__SYSTEM/HUD/Holly's top-right slot and shifting left
@@ -301,16 +310,25 @@ namespace BluePrinceExpansion.Chess
             return "";
         }
 
+        private void ResetSafeRubyAnchorCaches()
+        {
+            _safeRubyAnchorsToday.Clear();
+            _watchTowerAnchorTf = null;
+            _bombShelterAnchorTf = null;
+            _cachedShelterSafeVar = null;
+            _shelterSafeVarResolved = false;
+        }
+
         private void EnsureWatchTowerRubyAnchorCached()
         {
-            if (_watchTowerAnchorCheckedToday) return;
+            if (_watchTowerAnchorTf != null) return;
             var ug = ExpansionSceneCache.GetUndergroundRoot();
             if (ug == null) return;
 
-            _watchTowerAnchorCheckedToday = true;
             Transform spwn = ug.transform.Find("WATCH TOWERS/_CULLABLE Watch Tower/_GAMEPLAY/Safe Content/CROWN RUBY SPWN");
             if (spwn != null)
             {
+                _watchTowerAnchorTf = spwn;
                 _safeRubyAnchorsToday.Add(new SafeRubyAnchor
                 {
                     CanonicalId = RubyIdWatchTower,
@@ -321,6 +339,54 @@ namespace BluePrinceExpansion.Chess
             }
         }
 
+        /// <summary>
+        /// Bomb Shelter's <c>SAFE</c> immediately reparents itself out of <c>Bomb Shelter(Clone)</c>
+        /// onto <c>/Global Manager/SAFE</c> in its <c>State 9</c> startup (and stores itself in
+        /// <c>/Global Manager</c> FSM variable <c>SHELTER SAFE</c>) so the time-lock timer keeps
+        /// ticking while the Outer Room is culled. Resolve its live <c>CROWN RUBY SPWN</c> directly
+        /// from <c>SHELTER SAFE</c> / <c>/Global Manager/SAFE</c> so Bomb Shelter never falls back
+        /// to its surface room root (9+ m above the bunker safe) or collides with Watch Tower.
+        /// </summary>
+        private Transform EnsureBombShelterRubyAnchorCached()
+        {
+            if (_bombShelterAnchorTf != null) return _bombShelterAnchorTf;
+
+            var gmFsm = BluePrinceFramework.Scene.GameSceneCache.GetGlobalManagerFsm();
+            if (gmFsm == null) return null;
+
+            if (!_shelterSafeVarResolved)
+            {
+                _shelterSafeVarResolved = true;
+                _cachedShelterSafeVar = gmFsm.FsmVariables?.FindFsmGameObject("SHELTER SAFE");
+            }
+
+            GameObject safeGo = _cachedShelterSafeVar != null ? _cachedShelterSafeVar.Value : null;
+            if (safeGo == null)
+            {
+                Transform childSafe = gmFsm.transform.Find("SAFE");
+                if (childSafe != null) safeGo = childSafe.gameObject;
+            }
+            if (safeGo == null) return null;
+
+            Transform spwn = safeGo.transform.Find("Safe Contents/CROWN RUBY SPWN") ?? safeGo.transform;
+            _bombShelterAnchorTf = spwn;
+            // Replace any earlier roomRoot fallback anchor for Bomb Shelter so only the live safe anchor remains
+            for (int i = _safeRubyAnchorsToday.Count - 1; i >= 0; i--)
+            {
+                if (string.Equals(_safeRubyAnchorsToday[i]?.CanonicalId, RubyIdBombShelter, StringComparison.OrdinalIgnoreCase))
+                    _safeRubyAnchorsToday.RemoveAt(i);
+            }
+            _safeRubyAnchorsToday.Add(new SafeRubyAnchor
+            {
+                CanonicalId = RubyIdBombShelter,
+                AnchorTransform = spwn,
+                RoomRoot = safeGo.transform
+            });
+            ExpansionCore.DebugInfo(
+                $"[ExpandedChess] Registered Bomb Shelter Crown Ruby anchor from '{safeGo.name}' at {spwn.position}.");
+            return spwn;
+        }
+
         private void RegisterSafeRubyAnchor(Transform roomRoot, string cleanName)
         {
             if (roomRoot == null || string.IsNullOrEmpty(cleanName)) return;
@@ -329,6 +395,14 @@ namespace BluePrinceExpansion.Chess
 
             int roomId = roomRoot.gameObject.GetInstanceID();
             if (!_seenSafeRubyRoomIds.Add(roomId)) return;
+
+            // Bomb Shelter's SAFE reparents itself onto /Global Manager/SAFE immediately on spawn;
+            // prefer that live anchor before falling back to roomRoot (which sits ~9 m above the safe).
+            if (string.Equals(canonicalKey, RubyIdBombShelter, StringComparison.OrdinalIgnoreCase))
+            {
+                if (EnsureBombShelterRubyAnchorCached() != null)
+                    return;
+            }
 
             // Locate the safe's CROWN RUBY SPWN transform inside this room instance (supports multiple copies
             // from Chamber of Mirrors, Corarica Permafrost, Baron's Commission, and Blessing of the Monk —
@@ -376,12 +450,16 @@ namespace BluePrinceExpansion.Chess
             if ((rubyGo.name ?? "").IndexOf("InterrogationCrownRuby", StringComparison.OrdinalIgnoreCase) >= 0)
                 return RubyIdInterrogation;
 
-            // 2. Walk transform ancestors (covers baked Bomb Shelter ruby, Interrogation Room ruby, and any parented safe ruby)
+            // 2. Walk transform ancestors (covers baked Bomb Shelter ruby, /Global Manager/SAFE, Interrogation Room ruby, and any parented safe ruby)
             for (Transform cur = rubyGo.transform.parent; cur != null; cur = cur.parent)
             {
                 string nm = cur.name ?? "";
                 if (nm.IndexOf("WATCH TOWER", StringComparison.OrdinalIgnoreCase) >= 0)
                     return RubyIdWatchTower;
+                if (nm.Equals("SAFE", StringComparison.OrdinalIgnoreCase) &&
+                    cur.parent != null &&
+                    (cur.parent.name ?? "").Equals("Global Manager", StringComparison.OrdinalIgnoreCase))
+                    return RubyIdBombShelter;
                 string key = CanonicalizeSafeRoomKey(nm);
                 if (!string.IsNullOrEmpty(key))
                     return key;
@@ -393,6 +471,7 @@ namespace BluePrinceExpansion.Chess
             if (_instance != null)
             {
                 _instance.EnsureWatchTowerRubyAnchorCached();
+                _instance.EnsureBombShelterRubyAnchorCached();
                 string bestKey = "";
                 float bestSqrDist = 6.25f; // 2.5m max radius from safe spawner
                 for (int i = 0; i < _instance._safeRubyAnchorsToday.Count; i++)
@@ -410,9 +489,20 @@ namespace BluePrinceExpansion.Chess
                     return bestKey;
             }
 
-            // 4. Underground position fallback -> Watch Tower safe (only underground Crown Ruby in the game)
-            if (pos.y < -5.0f)
-                return RubyIdWatchTower;
+            // 4. Below-ground position fallback — disambiguate Watch Tower vs Bomb Shelter spatially!
+            //    (Both safes sit below Y = -5: Watch Tower at (20.26, -5.53, 74.74) and Bomb Shelter's
+            //    underground bunker safe beneath the Outer Room around (-34.5, -8.85, 4.3).)
+            if (pos.y < -4.0f)
+            {
+                float watchSq = (pos - WatchTowerCanonicalRubyPos).sqrMagnitude;
+                float shelterSq = (pos - BombShelterCanonicalRubyPos).sqrMagnitude;
+                if (watchSq <= 144.0f && watchSq <= shelterSq)
+                    return RubyIdWatchTower;
+                if (shelterSq <= 225.0f || pos.x < -15.0f)
+                    return RubyIdBombShelter;
+                if (pos.y < -5.0f)
+                    return RubyIdWatchTower;
+            }
 
             // 5. Spatial room-box lookup inside Room Spawn Pools (handles any newly spawned room before sweep)
             var pool = ExpansionSceneCache.GetRoomSpawnPools();
@@ -448,8 +538,7 @@ namespace BluePrinceExpansion.Chess
             _rubiesWithheldFromGemsToday = 0;
             _pendingCrownRubyPickups.Clear();
             _suppressGemUpdateEventRubyIds.Clear();
-            _safeRubyAnchorsToday.Clear();
-            _watchTowerAnchorCheckedToday = false;
+            ResetSafeRubyAnchorCaches();
 
             if (_redKingHudRoot != null)
             {

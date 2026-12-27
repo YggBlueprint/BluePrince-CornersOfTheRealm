@@ -179,6 +179,10 @@ namespace BluePrinceExpansion.World
         private bool _allSanctumPickupsPlaced;
         private Camera _cachedMainCam;
         private static int _clickableLayer = -2;
+        private Transform _stickyTargetTf;
+        private Collider _stickyTargetCol;
+        private string _stickyHitName;
+        private int _stickyLastFrame = -1;
 
         public void Initialize(HarmonyLib.Harmony harmony)
         {
@@ -231,6 +235,10 @@ namespace BluePrinceExpansion.World
             _cachedSigilRoomsRoot = null;
             _allSanctumPickupsPlaced = false;
             _cachedMainCam = null;
+            _stickyTargetTf = null;
+            _stickyTargetCol = null;
+            _stickyHitName = null;
+            _stickyLastFrame = -1;
             float now = Time.unscaledTime;
             _nextEntranceRetryTime = now + 0.35f;
             _nextSanctumScanTime = now + 1.35f;
@@ -1075,67 +1083,106 @@ namespace BluePrinceExpansion.World
             // Use RaycastAll so invisible Entrance Hall / Sanctum room triggers (`Starting Trigger`,
             // `Audio External Collider`, `Audio Reverb Zone`, `Trophy Check`) NEVER block aiming at Mementos!
             Ray ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
-            var hits = Physics.RaycastAll(ray, 4.2f, ~0, QueryTriggerInteraction.Collide);
-            if (hits == null || hits.Length == 0)
-            {
-                NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
-                return;
-            }
-
             if (_clickableLayer == -2)
                 _clickableLayer = LayerMask.NameToLayer("Clickable");
 
             Transform target = null;
+            Collider targetCol = null;
             string hitName = null;
             float bestMementoDist = float.MaxValue;
             float closestSolidDist = float.MaxValue;
             float closestOtherClickableDist = float.MaxValue;
 
-            for (int i = 0; i < hits.Length; i++)
+            var hits = Physics.RaycastAll(ray, 4.2f, ~0, QueryTriggerInteraction.Collide);
+            bool usedSpherePass = false;
+            for (int pass = 0; pass < 2; pass++)
             {
-                var col = hits[i].collider;
-                if (col == null) continue;
-                float d = hits[i].distance;
-
-                Transform matchedTf = null;
-                string matchedName = null;
-                for (var t = col.transform; t != null; t = t.parent)
+                if (pass == 1)
                 {
-                    string n = t.name ?? "";
-                    if (n.StartsWith(SanctumPrefix, StringComparison.Ordinal) ||
-                        n.StartsWith(EntranceMementoPrefix, StringComparison.Ordinal) ||
-                        n.StartsWith(EntranceCoasterPrefix, StringComparison.Ordinal) ||
-                        string.Equals(n, EntranceCrestName, StringComparison.Ordinal) ||
-                        string.Equals(n, EntranceCrestCoasterName, StringComparison.Ordinal) ||
-                        string.Equals(n, EntranceBackpackName, StringComparison.Ordinal))
-                    {
-                        matchedTf = t;
-                        matchedName = n;
+                    if (target != null || !BluePrinceFramework.Interaction.ExpansionInputService.IsControllerActive())
                         break;
-                    }
+                    hits = Physics.SphereCastAll(ray, 0.24f, 4.2f, ~0, QueryTriggerInteraction.Collide);
+                    closestSolidDist = float.MaxValue;
+                    closestOtherClickableDist = float.MaxValue;
+                    usedSpherePass = true;
                 }
+                if (hits == null || hits.Length == 0) continue;
 
-                if (matchedTf != null)
+                for (int i = 0; i < hits.Length; i++)
                 {
-                    if (d < bestMementoDist)
+                    var col = hits[i].collider;
+                    if (col == null) continue;
+                    float d = hits[i].distance;
+
+                    Transform matchedTf = null;
+                    string matchedName = null;
+                    for (var t = col.transform; t != null; t = t.parent)
                     {
-                        bestMementoDist = d;
-                        target = matchedTf;
-                        hitName = matchedName;
+                        string n = t.name ?? "";
+                        if (n.StartsWith(SanctumPrefix, StringComparison.Ordinal) ||
+                            n.StartsWith(EntranceMementoPrefix, StringComparison.Ordinal) ||
+                            n.StartsWith(EntranceCoasterPrefix, StringComparison.Ordinal) ||
+                            string.Equals(n, EntranceCrestName, StringComparison.Ordinal) ||
+                            string.Equals(n, EntranceCrestCoasterName, StringComparison.Ordinal) ||
+                            string.Equals(n, EntranceBackpackName, StringComparison.Ordinal))
+                        {
+                            matchedTf = t;
+                            matchedName = n;
+                            break;
+                        }
+                    }
+
+                    if (matchedTf != null)
+                    {
+                        if (d < bestMementoDist)
+                        {
+                            bestMementoDist = d;
+                            target = matchedTf;
+                            targetCol = col;
+                            hitName = matchedName;
+                        }
+                    }
+                    else
+                    {
+                        if (!col.isTrigger && d < closestSolidDist)
+                            closestSolidDist = d;
+                        if (!usedSpherePass && _clickableLayer >= 0 && col.gameObject.layer == _clickableLayer && d < closestOtherClickableDist)
+                            closestOtherClickableDist = d;
                     }
                 }
-                else
+            }
+
+            // Controller sticky hysteresis: keep the last hovered memento/backpack locked until
+            // the player looks or walks far enough away (matching vanilla ClickableRaycaster).
+            if (target == null &&
+                BluePrinceFramework.Interaction.ExpansionInputService.IsControllerActive() &&
+                _stickyTargetTf != null && _stickyTargetCol != null &&
+                (Time.frameCount - _stickyLastFrame) <= 3 &&
+                _stickyTargetCol.enabled && _stickyTargetCol.gameObject.activeInHierarchy)
+            {
+                Vector3 anchor = BluePrinceFramework.Interaction.WorldHoverMagnet.ComputeCursorAnchorPoint(_stickyTargetCol);
+                Vector3 toAnchor = anchor - camPos;
+                float dist = toAnchor.magnitude;
+                float ang = dist > 0.001f ? Vector3.Angle(cam.transform.forward, toAnchor) : 180f;
+                if (dist >= 0.05f && dist <= 3.95f && ang <= BluePrinceFramework.Interaction.WorldHoverMagnet.ControllerStickyReleaseAngleDeg)
                 {
-                    if (!col.isTrigger && d < closestSolidDist)
-                        closestSolidDist = d;
-                    if (_clickableLayer >= 0 && col.gameObject.layer == _clickableLayer && d < closestOtherClickableDist)
-                        closestOtherClickableDist = d;
+                    target = _stickyTargetTf;
+                    targetCol = _stickyTargetCol;
+                    hitName = _stickyHitName;
+                    bestMementoDist = dist;
+                    closestSolidDist = float.MaxValue;
+                    closestOtherClickableDist = float.MaxValue;
+                    usedSpherePass = true;
                 }
             }
 
             if (target == null)
             {
+                _stickyTargetTf = null;
+                _stickyTargetCol = null;
+                _stickyHitName = null;
                 NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
                 return;
             }
 
@@ -1151,7 +1198,10 @@ namespace BluePrinceExpansion.World
             {
                 if (SigilManager.AreMementosDisabledToday)
                 {
+                    _stickyTargetTf = null;
+                    _stickyTargetCol = null;
                     NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
+                    BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
                     return;
                 }
 
@@ -1159,7 +1209,10 @@ namespace BluePrinceExpansion.World
                 // fall through and trigger a memento or the backpack behind them.
                 if (closestOtherClickableDist < bestMementoDist)
                 {
+                    _stickyTargetTf = null;
+                    _stickyTargetCol = null;
                     NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
+                    BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
                     return;
                 }
 
@@ -1167,7 +1220,10 @@ namespace BluePrinceExpansion.World
                 // Simon's backpack leaning on the North side of the table.
                 if (isBackpack && IsRayBlockedByEntranceTable(ray, bestMementoDist))
                 {
+                    _stickyTargetTf = null;
+                    _stickyTargetCol = null;
                     NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
+                    BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
                     return;
                 }
 
@@ -1180,22 +1236,38 @@ namespace BluePrinceExpansion.World
                     Mathf.Abs(camPos.z - _entranceTableCenter.z) <= 4.85f &&
                     Mathf.Abs(camPos.y - _entranceTableCenter.y) <= 2.5f;
 
-                if (!insideEntranceHall || bestMementoDist > 3.6f)
+                float maxEntranceDist = usedSpherePass ? 3.95f : 3.6f;
+                if (!insideEntranceHall || bestMementoDist > maxEntranceDist)
                 {
+                    _stickyTargetTf = null;
+                    _stickyTargetCol = null;
                     NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
+                    BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
                     return;
                 }
             }
             else if (closestSolidDist + 0.14f < bestMementoDist)
             {
                 // Still respect solid closed walls/doors (like sealed Sanctum walls) while allowing small table-rim grazing
+                _stickyTargetTf = null;
+                _stickyTargetCol = null;
                 NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
                 return;
             }
 
-            NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, true);
+            _stickyTargetTf = target;
+            _stickyTargetCol = targetCol;
+            _stickyHitName = hitName;
+            _stickyLastFrame = Time.frameCount;
 
-            if (!Input.GetMouseButtonDown(0) && !Input.GetKeyDown(KeyCode.E))
+            NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, true);
+            if (targetCol != null)
+                BluePrinceFramework.Interaction.WorldHoverMagnet.SetActiveTarget(HoverCursorKey, targetCol);
+            else
+                BluePrinceFramework.Interaction.WorldHoverMagnet.SetActiveTarget(HoverCursorKey, target.gameObject, target.position);
+
+            if (!Input.GetMouseButtonDown(0) && !Input.GetKeyDown(KeyCode.E) && !BluePrinceFramework.Interaction.ExpansionInputService.IsWorldInteractDown())
                 return;
 
             // 1. Inner Sanctum first-time discovery pickup -> Native 3D "You Found" spinning showcase!

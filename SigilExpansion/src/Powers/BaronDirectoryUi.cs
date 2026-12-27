@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using BluePrinceFramework.Interaction;
 using BluePrinceRooms;
 using Il2Cpp;
 using Il2CppTMPro;
@@ -90,6 +91,7 @@ namespace BluePrinceExpansion.Powers
         private int _selectedPageIndex;
         private int _hoveredPanelIndex = -1; // 0..PanelCount-1 = PANEL 1..13, ExitPanelIndex = EXIT PANEL
         private int _hoveredSlotIndex = -1;  // 0..11 = 12 SLOTS/1..12
+        private bool _focusOnSidebar;
 
         private bool _isOpen;
         private int _openedFrame = -1;
@@ -165,6 +167,7 @@ namespace BluePrinceExpansion.Powers
             _selectedPageIndex = startPage;
             _hoveredPanelIndex = -1;
             _hoveredSlotIndex = -1;
+            _focusOnSidebar = false;
             _openedFrame = Time.frameCount;
 
             ConfigureSidebarPanels();
@@ -201,6 +204,7 @@ namespace BluePrinceExpansion.Powers
             _isOpen = false;
             _hoveredPanelIndex = -1;
             _hoveredSlotIndex = -1;
+            _focusOnSidebar = false;
 
             if (_dirCam != null) _dirCam.enabled = false;
             if (_rigRoot != null) _rigRoot.SetActive(false);
@@ -233,7 +237,7 @@ namespace BluePrinceExpansion.Powers
             // Ignore same-frame input from the click that opened the Directory
             if (Time.frameCount == _openedFrame) return;
 
-            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1))
+            if (ExpansionInputService.IsUiCancelDown())
             {
                 Close(invokeCallback: true);
                 return;
@@ -241,64 +245,147 @@ namespace BluePrinceExpansion.Powers
 
             if (_dirCam == null || !_dirCam.enabled) return;
 
-            int newHoverPanel = -1;
-            int newHoverSlot = -1;
-
-            Ray ray = _dirCam.ScreenPointToRay(Input.mousePosition);
-            if (Physics.Raycast(ray, out RaycastHit hit, 100f, DirCameraMask, QueryTriggerInteraction.Collide))
+            // Controller LB/RB (strictly L1/R1 shoulders — never D-pad Left/Right!) cycles visible category pages
+            if (ExpansionInputService.IsShoulderNextDown() || ExpansionInputService.IsShoulderPrevDown())
             {
-                var hitCol = hit.collider;
-                if (hitCol != null)
-                {
-                    if (_exitCollider != null && hitCol.Pointer == _exitCollider.Pointer)
-                    {
-                        newHoverPanel = ExitPanelIndex;
-                    }
-                    else
-                    {
-                        for (int i = 0; i < PanelCount; i++)
-                        {
-                            if (_pages[i] == null || !_pages[i].Visible) continue;
-                            if (_panelColliders[i] != null && hitCol.Pointer == _panelColliders[i].Pointer)
-                            {
-                                newHoverPanel = i;
-                                break;
-                            }
-                        }
+                int dirStep = ExpansionInputService.IsShoulderNextDown() ? 1 : -1;
+                StepVisibleCategoryPage(dirStep, focusGridAfter: !_focusOnSidebar);
+                return;
+            }
 
-                        if (newHoverPanel < 0 && _selectedPageIndex >= 0 && _selectedPageIndex < PanelCount && _pages[_selectedPageIndex] != null)
+            // Controller D-pad / Left Stick navigation:
+            //   - In Room Grid: Left/Right/Up/Down steps spatially between eligible floorplans;
+            //     pressing Left at the leftmost column moves focus onto the Category Sidebar.
+            //   - On Category Sidebar: Up/Down switches category pages; Right (or Confirm) enters the Room Grid.
+            Vector2Int nav = ExpansionInputService.GetNavigationPulse(includeKeyboardArrows: true);
+            if (nav != Vector2Int.zero && _selectedPageIndex >= 0 && _selectedPageIndex < PanelCount && _pages[_selectedPageIndex] != null)
+            {
+                if (_focusOnSidebar)
+                {
+                    if (nav.y != 0)
+                    {
+                        StepSidebarFocus(nav.y < 0 ? 1 : -1);
+                    }
+                    else if (nav.x > 0)
+                    {
+                        EnterGridFromSidebar();
+                    }
+                }
+                else
+                {
+                    int nextSlot = StepDirectorySlot(_selectedPageIndex, _hoveredSlotIndex, nav, allowWrap: false);
+                    if (nextSlot >= 0)
+                    {
+                        SetHoveredSlotDirect(nextSlot);
+                    }
+                    else if (nav.x < 0)
+                    {
+                        EnterSidebarFromGrid();
+                    }
+                }
+            }
+            else if (!_focusOnSidebar && _hoveredSlotIndex < 0 && ExpansionInputService.IsControllerActive() &&
+                     _selectedPageIndex >= 0 && _selectedPageIndex < PanelCount)
+            {
+                int firstSlot = FindFirstSelectableSlotOnPage(_selectedPageIndex);
+                if (firstSlot >= 0)
+                    SetHoveredSlotDirect(firstSlot);
+                else
+                    EnterSidebarFromGrid();
+            }
+
+            if (ExpansionInputService.IsUiConfirmOrKeyboardEnterDown())
+            {
+                if (_focusOnSidebar)
+                {
+                    if (_hoveredPanelIndex == ExitPanelIndex)
+                    {
+                        Close(invokeCallback: true);
+                        return;
+                    }
+                    EnterGridFromSidebar();
+                    return;
+                }
+
+                if (_hoveredSlotIndex >= 0 && _selectedPageIndex >= 0 && _selectedPageIndex < PanelCount && _pages[_selectedPageIndex] != null)
+                {
+                    var page = _pages[_selectedPageIndex];
+                    if (_hoveredSlotIndex < page.Slots.Count)
+                    {
+                        var chosen = page.Slots[_hoveredSlotIndex];
+                        if (chosen != null && !chosen.IsUndiscovered && chosen.IsDraftable && (chosen.Engine != null || chosen.IsEpilogue))
                         {
-                            var curPage = _pages[_selectedPageIndex];
-                            int slotCount = Math.Min(12, Math.Min(curPage.SlotCount, curPage.Slots.Count));
-                            for (int s = 0; s < slotCount; s++)
-                            {
-                                var entry = curPage.Slots[s];
-                                if (entry == null || entry.IsUndiscovered || !entry.IsDraftable) continue;
-                                if (_slotColliders[s] != null && hitCol.Pointer == _slotColliders[s].Pointer)
-                                {
-                                    newHoverSlot = s;
-                                    break;
-                                }
-                            }
+                            var selectCb = _onSelect;
+                            Close(invokeCallback: true);
+                            try { selectCb?.Invoke(chosen); }
+                            catch (Exception ex) { ExpansionCore.Log.Error($"[BaronDirectoryUi] onSelect error: {ex}"); }
+                            return;
                         }
                     }
                 }
             }
 
-            if (newHoverPanel != _hoveredPanelIndex)
-            {
-                int prevPanel = _hoveredPanelIndex;
-                _hoveredPanelIndex = newHoverPanel;
-                RefreshPanelVisual(prevPanel);
-                RefreshPanelVisual(_hoveredPanelIndex);
-            }
+            int newHoverPanel = -1;
+            int newHoverSlot = -1;
 
-            if (newHoverSlot != _hoveredSlotIndex)
+            bool mouseMoved = ExpansionInputService.DidMouseMoveThisFrame();
+            if (mouseMoved) _focusOnSidebar = false;
+            bool useMouseHover = mouseMoved || !ExpansionInputService.IsControllerActive();
+            if (useMouseHover)
             {
-                int prevSlot = _hoveredSlotIndex;
-                _hoveredSlotIndex = newHoverSlot;
-                RefreshSlotHoverVisual(prevSlot, hovered: false);
-                RefreshSlotHoverVisual(_hoveredSlotIndex, hovered: true);
+                Ray ray = _dirCam.ScreenPointToRay(Input.mousePosition);
+                if (Physics.Raycast(ray, out RaycastHit hit, 100f, DirCameraMask, QueryTriggerInteraction.Collide))
+                {
+                    var hitCol = hit.collider;
+                    if (hitCol != null)
+                    {
+                        if (_exitCollider != null && hitCol.Pointer == _exitCollider.Pointer)
+                        {
+                            newHoverPanel = ExitPanelIndex;
+                        }
+                        else
+                        {
+                            for (int i = 0; i < PanelCount; i++)
+                            {
+                                if (_pages[i] == null || !_pages[i].Visible) continue;
+                                if (_panelColliders[i] != null && hitCol.Pointer == _panelColliders[i].Pointer)
+                                {
+                                    newHoverPanel = i;
+                                    break;
+                                }
+                            }
+
+                            if (newHoverPanel < 0 && _selectedPageIndex >= 0 && _selectedPageIndex < PanelCount && _pages[_selectedPageIndex] != null)
+                            {
+                                var curPage = _pages[_selectedPageIndex];
+                                int slotCount = Math.Min(12, Math.Min(curPage.SlotCount, curPage.Slots.Count));
+                                for (int s = 0; s < slotCount; s++)
+                                {
+                                    var entry = curPage.Slots[s];
+                                    if (entry == null || entry.IsUndiscovered || !entry.IsDraftable) continue;
+                                    if (_slotColliders[s] != null && hitCol.Pointer == _slotColliders[s].Pointer)
+                                    {
+                                        newHoverSlot = s;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (newHoverPanel != _hoveredPanelIndex)
+                {
+                    int prevPanel = _hoveredPanelIndex;
+                    _hoveredPanelIndex = newHoverPanel;
+                    RefreshPanelVisual(prevPanel);
+                    RefreshPanelVisual(_hoveredPanelIndex);
+                }
+
+                if (newHoverSlot != _hoveredSlotIndex)
+                {
+                    SetHoveredSlotDirect(newHoverSlot);
+                }
             }
 
             if (Input.GetMouseButtonDown(0))
@@ -335,6 +422,172 @@ namespace BluePrinceExpansion.Powers
                     }
                 }
             }
+        }
+
+        private void SetHoveredSlotDirect(int slotIdx)
+        {
+            if (slotIdx == _hoveredSlotIndex) return;
+            int prevSlot = _hoveredSlotIndex;
+            _hoveredSlotIndex = slotIdx;
+            RefreshSlotHoverVisual(prevSlot, hovered: false);
+            RefreshSlotHoverVisual(_hoveredSlotIndex, hovered: true);
+        }
+
+        private int FindFirstSelectableSlotOnPage(int pageIdx)
+        {
+            if (pageIdx < 0 || pageIdx >= PanelCount || _pages[pageIdx] == null) return -1;
+            var page = _pages[pageIdx];
+            int count = Math.Min(12, Math.Min(page.SlotCount, page.Slots.Count));
+            for (int s = 0; s < count; s++)
+            {
+                var e = page.Slots[s];
+                if (e != null && !e.IsUndiscovered && e.IsDraftable && (e.Engine != null || e.IsEpilogue))
+                    return s;
+            }
+            return -1;
+        }
+
+        private void StepSidebarFocus(int dirStep)
+        {
+            // Sidebar order: visible categories 0..PanelCount-1, followed by ExitPanelIndex at the bottom
+            int totalSlots = PanelCount + 1; // index PanelCount == ExitPanelIndex
+            int cur = (_hoveredPanelIndex >= 0 && _hoveredPanelIndex <= ExitPanelIndex)
+                ? _hoveredPanelIndex
+                : _selectedPageIndex;
+
+            for (int k = 1; k <= totalSlots; k++)
+            {
+                int cand = ((cur + dirStep * k) % totalSlots + totalSlots) % totalSlots;
+                if (cand == ExitPanelIndex)
+                {
+                    int prevPanel = _hoveredPanelIndex;
+                    _focusOnSidebar = true;
+                    SetHoveredSlotDirect(-1);
+                    _hoveredPanelIndex = ExitPanelIndex;
+                    RefreshPanelVisual(prevPanel);
+                    RefreshPanelVisual(_selectedPageIndex);
+                    RefreshPanelVisual(_hoveredPanelIndex);
+                    World.NativeItemFoundShowcase.PlaySoftClickSound();
+                    return;
+                }
+
+                if (_pages[cand] != null && _pages[cand].Visible)
+                {
+                    int prevPanel = _hoveredPanelIndex;
+                    ApplyPage(cand);
+                    _focusOnSidebar = true;
+                    SetHoveredSlotDirect(-1);
+                    _hoveredPanelIndex = cand;
+                    RefreshPanelVisual(prevPanel);
+                    RefreshPanelVisual(_hoveredPanelIndex);
+                    return;
+                }
+            }
+        }
+
+        private void StepVisibleCategoryPage(int dirStep, bool focusGridAfter)
+        {
+            for (int k = 1; k <= PanelCount; k++)
+            {
+                int candPage = ((_selectedPageIndex + dirStep * k) % PanelCount + PanelCount) % PanelCount;
+                if (_pages[candPage] != null && _pages[candPage].Visible)
+                {
+                    int prevPanel = _hoveredPanelIndex;
+                    ApplyPage(candPage);
+                    if (focusGridAfter)
+                    {
+                        _focusOnSidebar = false;
+                        _hoveredPanelIndex = -1;
+                        RefreshPanelVisual(prevPanel);
+                        int firstSlot = FindFirstSelectableSlotOnPage(candPage);
+                        SetHoveredSlotDirect(firstSlot);
+                    }
+                    else
+                    {
+                        _focusOnSidebar = true;
+                        SetHoveredSlotDirect(-1);
+                        _hoveredPanelIndex = candPage;
+                        RefreshPanelVisual(prevPanel);
+                        RefreshPanelVisual(_hoveredPanelIndex);
+                    }
+                    return;
+                }
+            }
+        }
+
+        private void EnterSidebarFromGrid()
+        {
+            _focusOnSidebar = true;
+            SetHoveredSlotDirect(-1);
+            int prevPanel = _hoveredPanelIndex;
+            _hoveredPanelIndex = _selectedPageIndex;
+            RefreshPanelVisual(prevPanel);
+            RefreshPanelVisual(_hoveredPanelIndex);
+            World.NativeItemFoundShowcase.PlaySoftClickSound();
+        }
+
+        private void EnterGridFromSidebar()
+        {
+            int firstSlot = FindFirstSelectableSlotOnPage(_selectedPageIndex);
+            if (firstSlot < 0) return;
+            _focusOnSidebar = false;
+            int prevPanel = _hoveredPanelIndex;
+            _hoveredPanelIndex = -1;
+            RefreshPanelVisual(prevPanel);
+            RefreshPanelVisual(_selectedPageIndex);
+            SetHoveredSlotDirect(firstSlot);
+            World.NativeItemFoundShowcase.PlaySoftClickSound();
+        }
+
+        private int StepDirectorySlot(int pageIdx, int curSlot, Vector2Int dir, bool allowWrap = true)
+        {
+            var page = _pages[pageIdx];
+            int count = Math.Min(12, Math.Min(page.SlotCount, page.Slots.Count));
+            if (count == 0) return -1;
+            if (curSlot < 0 || curSlot >= count) return FindFirstSelectableSlotOnPage(pageIdx);
+
+            // Use collider world positions for accurate 2D spatial stepping across whatever layout this page uses
+            var curCol = _slotColliders[curSlot];
+            if (curCol != null && _dirCam != null)
+            {
+                Vector3 curSp = _dirCam.WorldToScreenPoint(curCol.bounds.center);
+                Vector2 desired = new Vector2(dir.x, dir.y).normalized;
+                int best = -1;
+                float bestScore = float.MaxValue;
+                for (int s = 0; s < count; s++)
+                {
+                    if (s == curSlot) continue;
+                    var e = page.Slots[s];
+                    if (e == null || e.IsUndiscovered || !e.IsDraftable || (e.Engine == null && !e.IsEpilogue)) continue;
+                    var sc = _slotColliders[s];
+                    if (sc == null) continue;
+                    Vector3 sp = _dirCam.WorldToScreenPoint(sc.bounds.center);
+                    Vector2 delta = new Vector2(sp.x - curSp.x, sp.y - curSp.y);
+                    float proj = Vector2.Dot(delta, desired);
+                    if (proj <= 10f) continue;
+                    float perp = Mathf.Abs(delta.x * desired.y - delta.y * desired.x);
+                    float score = proj + perp * 2.2f;
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        best = s;
+                    }
+                }
+                if (best >= 0) return best;
+            }
+
+            if (!allowWrap) return -1;
+
+            // Linear wrap fallback
+            int step = (dir.x > 0 || dir.y < 0) ? 1 : -1;
+            for (int off = 1; off < count; off++)
+            {
+                int cand = (curSlot + step * off + count) % count;
+                var e = page.Slots[cand];
+                if (e != null && !e.IsUndiscovered && e.IsDraftable && (e.Engine != null || e.IsEpilogue))
+                    return cand;
+            }
+            return curSlot;
         }
 
         // ====================================================================
@@ -872,7 +1125,8 @@ namespace BluePrinceExpansion.Powers
 
             if (panelIdx >= PanelCount || _pages[panelIdx] == null || !_pages[panelIdx].Visible) return;
 
-            bool isSelected = panelIdx == _selectedPageIndex;
+            bool exitFocused = _focusOnSidebar && _hoveredPanelIndex == ExitPanelIndex;
+            bool isSelected = !exitFocused && panelIdx == _selectedPageIndex;
             bool isHovered = panelIdx == _hoveredPanelIndex;
 
             if (_panelGos[panelIdx] != null)

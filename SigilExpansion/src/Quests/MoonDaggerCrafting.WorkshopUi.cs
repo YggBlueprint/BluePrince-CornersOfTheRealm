@@ -1,6 +1,9 @@
 using System;
 using System.Reflection;
+using BluePrinceFramework.Interaction;
+using BluePrinceFramework.UI;
 using Il2Cpp;
+using Il2CppBluePrince.Inputs;
 using Il2CppTMPro;
 using UnityEngine;
 
@@ -36,6 +39,9 @@ namespace BluePrinceExpansion.Quests
         private MeshRenderer _wsNorthSlotMr;
         private GameObject _wsSouthSelectorGo;
         private GameObject _wsNorthSelectorGo;
+        private ControllerSelector _wsNativeSelector;
+        private ControllerSelectable _wsSouthSelectable;
+        private ControllerSelectable _wsNorthSelectable;
         private Vector3 _wsSouthBaseScale = new Vector3(0.8186f, 0.8186f, 0.8186f);
         private Vector3 _wsNorthBaseScale = new Vector3(0.8186f, 0.8186f, 0.8186f);
 
@@ -235,8 +241,37 @@ namespace BluePrinceExpansion.Quests
                              string.Equals(fsmState, "No Combomb Selected", StringComparison.Ordinal) ||
                              string.Equals(fsmState, "No Combomb Selected 2", StringComparison.Ordinal);
 
-            // 5. Direct raycast against our 2 custom slot colliders using Workshop Camera (zero broadphase / zero alloc)
-            int rawHit = HitTestCustomWorkshopSlots();
+            // Lazily register custom Moon Shard Workshop slots into the active Workshop ControllerSelector
+            if (_wsNativeSelector == null && _wsTableTf != null)
+                _wsNativeSelector = _wsTableTf.GetComponentInChildren<ControllerSelector>(true);
+            if (_wsNativeSelector == null && ControllerSelector.HasActive())
+            {
+                var activeSel = ControllerSelector.CurrentActive;
+                if (activeSel != null && activeSel.gameObject != null &&
+                    !string.Equals(activeSel.gameObject.name, ControllerFocusBlocker.BlockerObjectName, StringComparison.Ordinal))
+                    _wsNativeSelector = activeSel;
+            }
+            if (_wsNativeSelector != null)
+            {
+                if (_wsSouthSelectable == null && _wsSouthSlotGo != null)
+                    _wsSouthSelectable = BlueprintSelectorBridge.EnsureRegisteredOnSelector(_wsNativeSelector, _wsSouthSlotGo, new Vector3(3.50f, 0.20f, 1.971f));
+                if (_wsNorthSelectable == null && _wsNorthSlotGo != null)
+                    _wsNorthSelectable = BlueprintSelectorBridge.EnsureRegisteredOnSelector(_wsNativeSelector, _wsNorthSlotGo, new Vector3(3.50f, 0.20f, 1.971f));
+                BlueprintSelectorBridge.SetSelectableEnabled(_wsSouthSelectable, _wsSouthSlotGo != null && _wsSouthSlotGo.activeSelf);
+                BlueprintSelectorBridge.SetSelectableEnabled(_wsNorthSelectable, _wsNorthSlotGo != null && _wsNorthSlotGo.activeSelf);
+            }
+
+            // 5. Direct raycast against our 2 custom slot colliders using Workshop Camera + controller selection check
+            int mouseHit = HitTestCustomWorkshopSlots();
+            int ctrlHit = 0;
+            if (_wsNativeSelector != null)
+            {
+                if (_wsSouthSlotGo != null && _wsSouthSlotGo.activeSelf && BlueprintSelectorBridge.IsSelectedOn(_wsNativeSelector, _wsSouthSelectable))
+                    ctrlHit = 1;
+                else if (_wsNorthSlotGo != null && _wsNorthSlotGo.activeSelf && BlueprintSelectorBridge.IsSelectedOn(_wsNativeSelector, _wsNorthSelectable))
+                    ctrlHit = 2;
+            }
+            int rawHit = ctrlHit != 0 ? ctrlHit : mouseHit;
             if (_wsSuppressHoverSlot != 0 && rawHit != _wsSuppressHoverSlot)
                 _wsSuppressHoverSlot = 0;
 
@@ -262,10 +297,13 @@ namespace BluePrinceExpansion.Quests
                     AddToWorkshopPreview(al, NorthWorkshopName);
             }
 
-            // 6. Click on hovered custom slot -> lock in or deselect via native NEXT FRAME / PREVIOUS FRAME
-            if (Input.GetMouseButtonDown(0) && rawHit != 0)
+            // 6. Click or controller confirm on hovered custom slot -> lock in or deselect via native NEXT FRAME / PREVIOUS FRAME
+            int clickSlot = (Input.GetMouseButtonDown(0) && mouseHit != 0)
+                ? mouseHit
+                : (ctrlHit != 0 && ExpansionInputService.IsUiConfirmDown() ? ctrlHit : 0);
+            if (clickSlot != 0)
             {
-                bool isSouth = (rawHit == 1);
+                bool isSouth = (clickSlot == 1);
                 bool currentlySelected = isSouth ? _wsSouthSelected : _wsNorthSelected;
                 if (currentlySelected)
                 {

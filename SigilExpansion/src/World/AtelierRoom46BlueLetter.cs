@@ -123,7 +123,7 @@ namespace BluePrinceExpansion.World
                 envelopeCoverText: null,
                 pageBodies: LetterPages,
                 magnifiedSecrets: null,
-                preferredFontHint: "handwritten",
+                preferredFontHint: "auravei",
                 fontSizeScale: 0.94f,
                 inkColor: AuraveiInkColor,
                 magFov: 10.0f,

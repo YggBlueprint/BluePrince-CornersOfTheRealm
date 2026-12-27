@@ -78,6 +78,35 @@ namespace BluePrinceExpansion.World
         private static readonly Vector3 EntranceNeWorldOffset = new Vector3(2.60f, 0.0f, 3.70f);
         private const float EntranceNeWorldYawDeg = 180.0f;
 
+        // Vanilla Entrance Hall trunk spawn markers (`chests` PlayMakerArrayListProxy on /ROOMS/Entrance Hall)
+        // that overlap expansion Entrance Hall fixtures:
+        //   - TRUNK 1 SPWN 1 & 2 collide with the Letztes Jahr Press credenza at (37.60, 0, 18.70)
+        //   - TRUNK 1 SPWN 4 collides with the Reddington Fruit Basket on the NE upholstered bench at (39.04, 0.56, 17.42)
+        // Relocate all 3 to clean perimeter floor spots and push them to the back of `chests` so all 17 trunk
+        // slots remain preserved while the 14 untouched vanilla perimeter spots always fill first.
+        private readonly struct RelocatedTrunkSpawnSpec
+        {
+            public readonly string Name;
+            public readonly Vector3 WorldOffsetFromEh;
+            public readonly float WorldYawDeg;
+
+            public RelocatedTrunkSpawnSpec(string name, Vector3 worldOffsetFromEh, float worldYawDeg)
+            {
+                Name = name;
+                WorldOffsetFromEh = worldOffsetFromEh;
+                WorldYawDeg = worldYawDeg;
+            }
+        }
+
+        private static readonly RelocatedTrunkSpawnSpec[] RelocatedEntranceTrunkSpawns =
+        {
+            // North wall flanking North Door (Z=18.50 clears Z=18.79 pilasters; X=33.56/36.44 clears S0, N Door & Coffee Press)
+            new RelocatedTrunkSpawnSpec("TRUNK 1 SPWN 1", new Vector3(-1.44f, 0.023f,  3.50f), -178.7f),
+            new RelocatedTrunkSpawnSpec("TRUNK 1 SPWN 2", new Vector3( 1.44f, 0.023f,  3.50f), -178.7f),
+            // SW West-wall corner south of SW pilaster/column (clear of S10, S11, S15, Vase SW & NE bench Fruit Basket)
+            new RelocatedTrunkSpawnSpec("TRUNK 1 SPWN 4", new Vector3(-3.94f, 0.044f, -4.85f),   90.0f),
+        };
+
         // Cached textures & cloned materials (DontUnloadUnusedAsset, built once per process)
         private static Texture2D _mainTex;
         private static Texture2D _sigilLockedTex;
@@ -96,6 +125,7 @@ namespace BluePrinceExpansion.World
         private bool _pressBuilt;
         private bool _pressPreloadsQueued;
         private float _nextSpawnRetryAt;
+        private IntPtr _relocatedTrunkSpawnsGridPtr;
 
         private Transform _roastBtnTf;
         private Transform _foamBtnTf;
@@ -179,6 +209,7 @@ namespace BluePrinceExpansion.World
 
             _pressBuilt = false;
             _pressPreloadsQueued = false;
+            _relocatedTrunkSpawnsGridPtr = IntPtr.Zero;
             _roastBtnTf = null;
             _foamBtnTf = null;
             _dialTf = null;
@@ -351,6 +382,11 @@ namespace BluePrinceExpansion.World
             _instance._targetDialDeg = savedDeg;
             if (_instance._pressBuilt && _instance._pressRoot != null)
                 _instance.RefreshVisualState(immediate: true);
+
+            _instance._relocatedTrunkSpawnsGridPtr = IntPtr.Zero;
+            var eh = ExpansionSceneCache.GetEntranceHall();
+            if (eh != null)
+                _instance.EnsureEntranceTrunkSpawnsRelocated(eh.transform);
         }
 
         private void TickGuardedTimeScale(float now)
@@ -476,6 +512,7 @@ namespace BluePrinceExpansion.World
             if (eh == null) return;
 
             Transform ehRoot = eh.transform;
+            EnsureEntranceTrunkSpawnsRelocated(ehRoot);
             var master = TravelMementoDisplay.FindNativeMaterial(ehRoot, "Bequest__MasterMaterial");
             var outline = TravelMementoDisplay.FindNativeMaterial(ehRoot, "Outline");
             if (master == null) return;
@@ -665,6 +702,120 @@ namespace BluePrinceExpansion.World
 
             RefreshVisualState(immediate: true);
             ExpansionCore.DebugInfo($"[LetztesJahrPress] Spawned in Entrance Hall NE corner at {worldPos} (unlocked={IsPressUnlocked()}, notch={CurrentSpeedNotch}).");
+        }
+
+        /// <summary>
+        /// Moves vanilla `TRUNK 1 SPWN 1`, `TRUNK 1 SPWN 2` (overlapping Letztes Jahr Press) and
+        /// `TRUNK 1 SPWN 4` (overlapping Reddington Fruit Basket on the NE bench) to clear perimeter
+        /// floor spots and moves any still-unconsumed entries to the back of `/ROOMS/Entrance Hall`'s
+        /// `chests` PlayMakerArrayListProxy so all 17 trunk slots remain available without visual overlap.
+        /// </summary>
+        private void EnsureEntranceTrunkSpawnsRelocated(Transform ehRoot)
+        {
+            if (ehRoot == null) return;
+            var gm = GridManager.Instance;
+            IntPtr gridPtr = gm != null ? gm.Pointer : IntPtr.Zero;
+            if (gridPtr == IntPtr.Zero || _relocatedTrunkSpawnsGridPtr == gridPtr)
+                return;
+
+            try
+            {
+                Transform pickupItems = ehRoot.Find("_GAMEPLAY/_Pickup Items");
+                if (pickupItems == null) return;
+
+                var movedTargets = new GameObject[RelocatedEntranceTrunkSpawns.Length];
+                int movedCount = 0;
+                for (int i = 0; i < RelocatedEntranceTrunkSpawns.Length; i++)
+                {
+                    var spec = RelocatedEntranceTrunkSpawns[i];
+                    Transform spwnTf = pickupItems.Find(spec.Name);
+                    if (spwnTf == null) continue;
+
+                    spwnTf.position = new Vector3(
+                        ehRoot.position.x + spec.WorldOffsetFromEh.x,
+                        ehRoot.position.y + spec.WorldOffsetFromEh.y,
+                        ehRoot.position.z + spec.WorldOffsetFromEh.z);
+                    spwnTf.rotation = Quaternion.Euler(0f, spec.WorldYawDeg, 0f);
+                    movedTargets[i] = spwnTf.gameObject;
+                    movedCount++;
+                }
+
+                int reorderedCount = 0;
+                var proxies = ehRoot.gameObject.GetComponents<PlayMakerArrayListProxy>();
+                if (proxies != null)
+                {
+                    for (int p = 0; p < proxies.Length; p++)
+                    {
+                        var px = proxies[p];
+                        if (px == null || !string.Equals(px.referenceName, "chests", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        var al = px.arrayList;
+                        if (al != null && al.Count > 0)
+                        {
+                            for (int m = 0; m < movedTargets.Length; m++)
+                            {
+                                var targetGo = movedTargets[m];
+                                if (targetGo == null) continue;
+
+                                int foundIdx = -1;
+                                for (int idx = 0; idx < al.Count; idx++)
+                                {
+                                    var entry = al[idx];
+                                    if (entry == null) continue;
+                                    var entryGo = entry.TryCast<GameObject>();
+                                    if (entryGo != null && entryGo == targetGo)
+                                    {
+                                        foundIdx = idx;
+                                        break;
+                                    }
+                                }
+
+                                if (foundIdx >= 0)
+                                {
+                                    al.RemoveAt(foundIdx);
+                                    al.Add(targetGo);
+                                    reorderedCount++;
+                                }
+                            }
+                        }
+
+                        var preFill = px.preFillGameObjectList;
+                        if (preFill != null && preFill.Count > 0)
+                        {
+                            for (int m = 0; m < movedTargets.Length; m++)
+                            {
+                                var targetGo = movedTargets[m];
+                                if (targetGo == null) continue;
+
+                                int foundIdx = -1;
+                                for (int idx = 0; idx < preFill.Count; idx++)
+                                {
+                                    if (preFill[idx] == targetGo)
+                                    {
+                                        foundIdx = idx;
+                                        break;
+                                    }
+                                }
+
+                                if (foundIdx >= 0)
+                                {
+                                    preFill.RemoveAt(foundIdx);
+                                    preFill.Add(targetGo);
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+
+                _relocatedTrunkSpawnsGridPtr = gridPtr;
+                ExpansionCore.DebugInfo($"[LetztesJahrPress] Relocated {movedCount} Entrance Hall trunk spawn markers (1, 2, 4) and moved {reorderedCount} to the back of `chests`.");
+            }
+            catch (Exception ex)
+            {
+                ExpansionCore.Log.Warning($"[LetztesJahrPress] Failed to relocate Entrance Hall trunk spawns: {ex.Message}");
+            }
         }
 
         private void AttachSteamEffect(Transform rootTf)

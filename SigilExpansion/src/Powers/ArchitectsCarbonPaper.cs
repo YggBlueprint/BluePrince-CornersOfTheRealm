@@ -6,8 +6,10 @@ using BluePrinceFramework.Assets;
 using BluePrinceFramework.Interaction;
 using BluePrinceFramework.Rooms;
 using BluePrinceFramework.Scene;
+using BluePrinceFramework.UI;
 using BluePrinceRooms;
 using Il2Cpp;
+using Il2CppBluePrince.Inputs;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Il2CppTMPro;
 using UnityEngine;
@@ -129,8 +131,12 @@ namespace BluePrinceExpansion.Powers
         // Native 3D hover prop inside `/UI OVERLAY CAM/ROOM INFO/Info Window` (matches `THE AXE - hover/The Axe`)
         private GameObject _hoverPropGo;
         private Transform _hoverPropTf;
+        private ControllerSelectable _hoverPropSelectable;
+        private ControllerSelector _roomInfoSelector;
+        private bool _roomInfoSelectorSearched;
         private bool _propHovered;
         private float _hoverLerp;
+        private bool _yesNoUsingControllerFocus;
 
         // Cloned native `/UI OVERLAY CAM/ROOM INFO/Info Window/THE AXE - hover/axe yes / no` confirmation rig
         private GameObject _yesNoCloneGo;
@@ -542,7 +548,25 @@ namespace BluePrinceExpansion.Powers
                 ApplyHoverPropPose(0f);
             }
 
-            bool hitProp = RaycastHoverProp();
+            if (!_roomInfoSelectorSearched && _roomInfoWindowGo != null)
+            {
+                _roomInfoSelectorSearched = true;
+                _roomInfoSelector = _roomInfoWindowGo.GetComponentInParent<ControllerSelector>()
+                                 ?? _roomInfoWindowGo.GetComponentInChildren<ControllerSelector>(true);
+                if (_roomInfoSelector == null && ControllerSelector.HasActive())
+                {
+                    var activeSel = ControllerSelector.CurrentActive;
+                    if (activeSel != null && activeSel.gameObject != null &&
+                        !string.Equals(activeSel.gameObject.name, ControllerFocusBlocker.BlockerObjectName, StringComparison.Ordinal))
+                        _roomInfoSelector = activeSel;
+                }
+            }
+            if (_hoverPropSelectable == null && _roomInfoSelector != null)
+                _hoverPropSelectable = BlueprintSelectorBridge.EnsureRegisteredOnSelector(_roomInfoSelector, _hoverPropGo, new Vector3(1.2f, 1.2f, 0.25f));
+            BlueprintSelectorBridge.SetSelectableEnabled(_hoverPropSelectable, true);
+
+            bool selFocused = BlueprintSelectorBridge.IsSelectedOnActiveSelector(_hoverPropSelectable);
+            bool hitProp = RaycastHoverProp() || selFocused;
             if (hitProp != _propHovered)
             {
                 _propHovered = hitProp;
@@ -554,7 +578,10 @@ namespace BluePrinceExpansion.Powers
             _hoverLerp = Mathf.MoveTowards(_hoverLerp, targetLerp, dt * 7.5f);
             ApplyHoverPropPose(_hoverLerp);
 
-            if (_propHovered && Input.GetMouseButtonDown(0) && Time.frameCount != _openedConfirmFrame)
+            bool clickedProp = (hitProp && Input.GetMouseButtonDown(0))
+                || (selFocused && ExpansionInputService.IsUiConfirmDown())
+                || (ExpansionInputService.IsControllerActive() && ExpansionInputService.IsUseItemDown());
+            if (clickedProp && Time.frameCount != _openedConfirmFrame)
             {
                 OpenNativeYesNoDialog(engine, canonicalName);
             }
@@ -591,25 +618,46 @@ namespace BluePrinceExpansion.Powers
             if (Time.frameCount == _openedConfirmFrame)
                 return;
 
-            // Escape or Right-Click cleanly cancels back to the Room Info view (same as clicking NO)
-            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1))
+            // Escape, Right-Click, or Controller B/Circle cleanly cancels back to the Room Info view (same as clicking NO)
+            if (ExpansionInputService.IsUiCancelDown())
             {
                 NativeItemFoundShowcase.PlaySoftClickSound();
                 CloseConfirmDialog();
                 return;
             }
 
-            int hitBtn = RaycastYesNoButtons();
-            if (hitBtn != _hoveredYesNoBtn)
+            if (ExpansionInputService.DidMouseMoveThisFrame())
+                _yesNoUsingControllerFocus = false;
+
+            Vector2Int nav = ExpansionInputService.GetNavigationPulse(includeKeyboardArrows: true);
+            if (nav.x != 0 || nav.y != 0)
+            {
+                _yesNoUsingControllerFocus = true;
+                int nextBtn = _hoveredYesNoBtn == 1 ? 2 : 1;
+                if (nav.x < 0) nextBtn = 1;
+                else if (nav.x > 0) nextBtn = 2;
+                if (nextBtn != _hoveredYesNoBtn)
+                {
+                    _hoveredYesNoBtn = nextBtn;
+                    ApplyYesNoButtonVisuals(nextBtn);
+                    NativeItemFoundShowcase.PlaySoftClickSound();
+                }
+            }
+
+            int hitBtn = _yesNoUsingControllerFocus ? _hoveredYesNoBtn : RaycastYesNoButtons();
+            if (!_yesNoUsingControllerFocus && hitBtn != _hoveredYesNoBtn)
             {
                 _hoveredYesNoBtn = hitBtn;
                 ApplyYesNoButtonVisuals(hitBtn);
                 SetHoverCursor(hitBtn != 0);
             }
 
-            if (hitBtn != 0 && Input.GetMouseButtonDown(0))
+            bool confirmed = (hitBtn != 0 && Input.GetMouseButtonDown(0))
+                || (_hoveredYesNoBtn != 0 && ExpansionInputService.IsUiConfirmOrKeyboardEnterDown());
+            if (confirmed)
             {
-                if (hitBtn == 1)
+                int chosen = _hoveredYesNoBtn != 0 ? _hoveredYesNoBtn : hitBtn;
+                if (chosen == 1)
                 {
                     var targetEngine = _confirmEngine;
                     string targetName = _confirmRoomName;
@@ -849,9 +897,13 @@ namespace BluePrinceExpansion.Powers
             _confirmRoomName = canonicalName;
             _confirmOpen = true;
             _openedConfirmFrame = Time.frameCount;
-            _hoveredYesNoBtn = 0;
+            _yesNoUsingControllerFocus = ExpansionInputService.IsControllerActive();
+            _hoveredYesNoBtn = _yesNoUsingControllerFocus ? 1 : 0;
             _propHovered = false;
             SetHoverCursor(false);
+            ControllerFocusBlocker.SetBlocked("ArchitectsCarbonPaper.Confirm", true);
+            ExpansionInputService.ResetNavigationRepeat();
+            BlueprintSelectorBridge.SetSelectableEnabled(_hoverPropSelectable, false);
 
             if (_hoverPropGo != null && _hoverPropGo.activeSelf)
                 _hoverPropGo.SetActive(false);
@@ -862,7 +914,7 @@ namespace BluePrinceExpansion.Powers
                 _yesNoPromptTmp.ForceMeshUpdate(true, true);
             }
 
-            ApplyYesNoButtonVisuals(0);
+            ApplyYesNoButtonVisuals(_hoveredYesNoBtn);
             _yesNoCloneGo.SetActive(true);
             NativeItemFoundShowcase.PlaySoftClickSound();
         }
@@ -873,6 +925,8 @@ namespace BluePrinceExpansion.Powers
             _confirmEngine = null;
             _confirmRoomName = "";
             _hoveredYesNoBtn = 0;
+            _yesNoUsingControllerFocus = false;
+            ControllerFocusBlocker.SetBlocked("ArchitectsCarbonPaper.Confirm", false);
             ApplyYesNoButtonVisuals(0);
             SetHoverCursor(false);
             if (_yesNoCloneGo != null && _yesNoCloneGo.activeSelf)
@@ -888,6 +942,7 @@ namespace BluePrinceExpansion.Powers
 
             if (_hoverPropGo != null && _hoverPropGo.activeSelf)
                 _hoverPropGo.SetActive(false);
+            BlueprintSelectorBridge.SetSelectableEnabled(_hoverPropSelectable, false);
 
             _activeEligibleEngine = null;
             _activeEligibleRoomName = "";

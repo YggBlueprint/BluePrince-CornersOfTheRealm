@@ -40,14 +40,24 @@ namespace BluePrinceExpansion
         public bool HasDirectActivation => false;
         public string ActivationButtonLabel => "";
 
-        private static readonly string[] CardTextureVars = { "NORTH", "EAST", "SOUTH", "WEST", "DRAFT", "MAP" };
+        private static readonly string[] CardTextureVars =
+        {
+            "NORTH", "EAST", "SOUTH", "WEST",
+            "NORTH_textless", "EAST_textless", "SOUTH_textless", "WEST_textless",
+            "Floor Plan", "DRAFT", "MAP"
+        };
+
+        private const string SacredChapelDescription =
+            "Sanctified by the devout warmth of Verra, this candlelit sacristy now welcomes pilgrims in earnest. A carved rose-stone turtle basin rests upon the altar for those who would cast humble offerings of ivory dice in pairs.";
 
         private const string BowlObjectName = "CotR_Verra_TurtleBowl";
         private const string MiniShrineObjectName = "CotR_Verra_MiniShrine";
         private const string HoverCursorKey = "VerraSacredChapel.Altar";
         private const string MiniShrineHoverKey = "VerraSacredChapel.MiniShrine";
         private const string BowlResourceName = "BluePrinceExpansion.Props.verra_turtle_bowl.obj";
-        private const string DieResourceName = "BluePrinceExpansion.Props.verra_offering_die.obj";
+        private const string VanillaIvoryDiceTemplatePath = "You Found Text/You Found Ivory Dice/Mag Anchor/IVORY DICE/Ivory Dice";
+        private const string VanillaIvoryDiceFallbackPath = "You Found Text/You Found Ivory Die/Mag Anchor/IVORY DICE/Ivory Dice";
+        private const float BasinDieLocalSize = 0.036f;
         private const string MiniShrineAddressablesKey = "Assets/Fury Studios/Modified Terrains/Meshes/WEST SECTOR.asset";
         private static Mesh _cachedMiniShrineMainMesh;
         private static Mesh _cachedMiniShrineHullMesh;
@@ -69,26 +79,40 @@ namespace BluePrinceExpansion
 
         private static VerraSacredChapel _instance;
 
-        // 8 natural resting positions inside the concave rose-stone basin (local to bowl root, Y ~0.102m)
+        // 8 natural resting positions inside the concave rose-stone basin (local to bowl root, Y = bottom-face seat)
         private static readonly Vector3[] BasinDiceLocalPositions =
         {
-            new Vector3(-0.044f, 0.103f,  0.032f),
-            new Vector3( 0.046f, 0.103f, -0.024f),
-            new Vector3(-0.040f, 0.105f, -0.046f),
-            new Vector3( 0.042f, 0.105f,  0.044f),
-            new Vector3( 0.002f, 0.106f,  0.068f),
-            new Vector3(-0.008f, 0.106f, -0.068f),
-            new Vector3(-0.072f, 0.112f, -0.004f),
-            new Vector3( 0.072f, 0.112f,  0.008f)
+            new Vector3(-0.025f, 0.105f,  0.015f),
+            new Vector3( 0.025f, 0.105f, -0.016f),
+            new Vector3(-0.056f, 0.115f, -0.050f),
+            new Vector3( 0.056f, 0.114f,  0.050f),
+            new Vector3(-0.002f, 0.110f,  0.078f),
+            new Vector3( 0.002f, 0.110f, -0.078f),
+            new Vector3(-0.078f, 0.123f,  0.018f),
+            new Vector3( 0.078f, 0.123f, -0.018f)
         };
 
         private static readonly float[] BasinDiceYaws = { 24f, -38f, 62f, -15f, 112f, -74f, 41f, -52f };
+
+        // 90-degree orthogonal face rotations so offered vanilla Ivory Dice display varied symbol faces upward
+        private static readonly Vector3[] BasinDiceFaceEulers =
+        {
+            new Vector3(  0f, 0f,   0f),
+            new Vector3( 90f, 0f,   0f),
+            new Vector3(  0f, 0f,  90f),
+            new Vector3(180f, 0f,   0f),
+            new Vector3(-90f, 0f,   0f),
+            new Vector3(  0f, 0f, -90f),
+            new Vector3( 90f, 0f,  90f),
+            new Vector3(  0f, 0f, 180f)
+        };
 
         private int _tiersCompletedToday;
         private bool _insideChapel;
         private bool _chapelMetadataPatched;
         private string _origChapelHeadline;
         private string _origChapelType;
+        private string _origChapelDescription;
         private float _nextMetaSyncTime;
         private float _nextBowlRetryTime;
         private Transform _placedChapelRoot;
@@ -101,6 +125,11 @@ namespace BluePrinceExpansion
         private readonly List<GameObject> _spawnedBowls = new List<GameObject>();
         private GameObject _activeChapelBowl;
         private int _renderedDiceCountOnActiveBowl;
+        private Mesh _cachedVanillaDieMesh;
+        private Mesh _cachedVanillaDieOutlineMesh;
+        private Material _cachedVanillaDieMat;
+        private Material _cachedVanillaDieOutlineMat;
+        private Vector3 _cachedVanillaDieOutlineLocalOffset;
         private GameObject _activeMiniShrine;
         private GameObject _activeMiniShrineCoinSink;
         private Material _miniShrineStoneMat;
@@ -281,7 +310,6 @@ namespace BluePrinceExpansion
             if (SigilManager.IsEquipped(RealmId.Verra))
             {
                 World.TravelMementoDisplay.PreloadSculptedPropAsync(BowlResourceName, 0.0026f);
-                World.TravelMementoDisplay.PreloadSculptedPropAsync(DieResourceName, 0.0009f);
             }
         }
 
@@ -292,6 +320,7 @@ namespace BluePrinceExpansion
             _chapelMetadataPatched = false;
             _origChapelHeadline = null;
             _origChapelType = null;
+            _origChapelDescription = null;
             _origChapelTextures.Clear();
             _nextMetaSyncTime = Time.unscaledTime + 0.53f;
             _nextBowlRetryTime = Time.unscaledTime + 0.13f;
@@ -301,6 +330,11 @@ namespace BluePrinceExpansion
             _pinkCardPatchCursor = 0;
             _activeChapelBowl = null;
             _renderedDiceCountOnActiveBowl = 0;
+            _cachedVanillaDieMesh = null;
+            _cachedVanillaDieOutlineMesh = null;
+            _cachedVanillaDieMat = null;
+            _cachedVanillaDieOutlineMat = null;
+            _cachedVanillaDieOutlineLocalOffset = Vector3.zero;
             _activeMiniShrine = null;
             _activeMiniShrineCoinSink = null;
             _miniShrineUnlockedToday = false;
@@ -503,12 +537,11 @@ namespace BluePrinceExpansion
 
                 bool verraEquipped = SigilManager.IsEquipped(RealmId.Verra);
 
-                // Pre-warm Chapel bowl & dice off-thread once post-load dawn settles so first draft is instant
+                // Pre-warm Chapel bowl off-thread once post-load dawn settles so first draft is instant
                 if (verraEquipped && !_dawnPreloadQueued && Time.unscaledTime >= _dawnPreloadAt)
                 {
                     _dawnPreloadQueued = true;
                     World.TravelMementoDisplay.PreloadSculptedPropAsync(BowlResourceName, 0.0026f);
-                    World.TravelMementoDisplay.PreloadSculptedPropAsync(DieResourceName, 0.0009f);
                 }
 
                 // Finish staggered 1-texture-per-frame pink card recoloring without GPU ReadPixels spikes
@@ -577,7 +610,7 @@ namespace BluePrinceExpansion
                 NativeBlueprintUi.SetWorldHoverCursor(MiniShrineHoverKey, hoveringShrine);
                 NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, hoveringAltar);
 
-                if (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E))
+                if (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E) || BluePrinceFramework.Interaction.ExpansionInputService.IsWorldInteractDown())
                 {
                     if (hoveringShrine)
                         TryOpenMiniShrineMenu();
@@ -647,6 +680,66 @@ namespace BluePrinceExpansion
             }
         }
 
+        private bool TryResolveVanillaDieAssets(Transform roomRoot)
+        {
+            if (_cachedVanillaDieMesh != null && _cachedVanillaDieMat != null)
+                return true;
+
+            if (EnsureUiOverlayRoot())
+            {
+                var overlayTf = _uiOverlayCamGo.transform;
+                Transform templateTf = overlayTf.Find(VanillaIvoryDiceTemplatePath)
+                    ?? overlayTf.Find(VanillaIvoryDiceFallbackPath);
+                if (templateTf != null)
+                {
+                    var mf = templateTf.GetComponent<MeshFilter>();
+                    var mr = templateTf.GetComponent<MeshRenderer>();
+                    if (mf != null && mf.sharedMesh != null)
+                        _cachedVanillaDieMesh = mf.sharedMesh;
+                    if (mr != null && mr.sharedMaterial != null)
+                        _cachedVanillaDieMat = mr.sharedMaterial;
+
+                    var outTf = templateTf.Find("OUT_Ivory Cube");
+                    if (outTf != null)
+                    {
+                        var outMf = outTf.GetComponent<MeshFilter>();
+                        var outMr = outTf.GetComponent<MeshRenderer>();
+                        if (outMf != null && outMf.sharedMesh != null)
+                            _cachedVanillaDieOutlineMesh = outMf.sharedMesh;
+                        if (outMr != null && outMr.sharedMaterial != null)
+                            _cachedVanillaDieOutlineMat = outMr.sharedMaterial;
+                        _cachedVanillaDieOutlineLocalOffset = outTf.localPosition;
+                    }
+                }
+            }
+
+            if (_cachedVanillaDieMat == null && roomRoot != null)
+                _cachedVanillaDieMat = World.TravelMementoDisplay.FindNativeMaterial(roomRoot, "Bequest__MasterMaterial");
+            if (_cachedVanillaDieOutlineMat == null && roomRoot != null)
+                _cachedVanillaDieOutlineMat = World.TravelMementoDisplay.FindNativeMaterial(roomRoot, "Outline");
+
+            if (_cachedVanillaDieMesh == null)
+            {
+                var allMeshes = Resources.FindObjectsOfTypeAll<Mesh>();
+                if (allMeshes != null)
+                {
+                    for (int i = 0; i < allMeshes.Length; i++)
+                    {
+                        var m = allMeshes[i];
+                        if (m == null) continue;
+                        if (_cachedVanillaDieMesh == null && string.Equals(m.name, "Ivory Cube", StringComparison.Ordinal))
+                            _cachedVanillaDieMesh = m;
+                        else if (_cachedVanillaDieOutlineMesh == null && string.Equals(m.name, "OUT_Ivory Cube", StringComparison.Ordinal))
+                            _cachedVanillaDieOutlineMesh = m;
+                        if (_cachedVanillaDieMesh != null && _cachedVanillaDieOutlineMesh != null)
+                            break;
+                    }
+                }
+            }
+
+            return _cachedVanillaDieMesh != null && _cachedVanillaDieMat != null;
+        }
+
         private void SyncOfferedDiceInActiveBowl()
         {
             if (_activeChapelBowl == null) return;
@@ -654,23 +747,55 @@ namespace BluePrinceExpansion
             if (targetDice <= _renderedDiceCountOnActiveBowl) return;
 
             Transform roomRoot = _activeChapelBowl.transform.root;
-            var master = World.TravelMementoDisplay.FindNativeMaterial(roomRoot, "Bequest__MasterMaterial");
-            var outline = World.TravelMementoDisplay.FindNativeMaterial(roomRoot, "Outline");
-            if (master == null) return;
+            if (!TryResolveVanillaDieAssets(roomRoot)) return;
+
+            Bounds meshBounds = _cachedVanillaDieMesh.bounds;
+            float rawSize = Mathf.Max(meshBounds.size.x, Mathf.Max(meshBounds.size.y, meshBounds.size.z));
+            if (rawSize < 0.001f) rawSize = 0.0441f;
+            float dieScale = BasinDieLocalSize / rawSize;
+            float dieHalfHeight = BasinDieLocalSize * 0.5f;
+            Vector3 centerOffset = -meshBounds.center * dieScale;
+
+            int lightLayer = LayerMask.NameToLayer("Light Layer 1");
+            int noLightLayer = LayerMask.NameToLayer("NO LIGHT");
 
             for (int i = _renderedDiceCountOnActiveBowl; i < targetDice; i++)
             {
-                World.TravelMementoDisplay.SpawnSculptedPropLocal(
-                    $"CotR_OfferedDie_{i}",
-                    DieResourceName,
-                    _activeChapelBowl.transform,
-                    BasinDiceLocalPositions[i],
-                    Quaternion.Euler(0f, BasinDiceYaws[i], 0f),
-                    master,
-                    outline,
-                    outlineThickness: 0.0009f,
-                    colliderSize: Vector3.zero,
-                    colliderCenter: Vector3.zero);
+                string dieName = $"CotR_OfferedDie_{i}";
+                if (_activeChapelBowl.transform.Find(dieName) != null)
+                    continue;
+
+                var diePivot = new GameObject(dieName);
+                diePivot.transform.SetParent(_activeChapelBowl.transform, false);
+                diePivot.transform.localPosition = BasinDiceLocalPositions[i] + new Vector3(0f, dieHalfHeight, 0f);
+                diePivot.transform.localRotation = Quaternion.Euler(0f, BasinDiceYaws[i], 0f) * Quaternion.Euler(BasinDiceFaceEulers[i]);
+
+                var meshGo = new GameObject("IvoryCube");
+                if (lightLayer >= 0) meshGo.layer = lightLayer;
+                meshGo.transform.SetParent(diePivot.transform, false);
+                meshGo.transform.localPosition = centerOffset;
+                meshGo.transform.localRotation = Quaternion.identity;
+                meshGo.transform.localScale = Vector3.one * dieScale;
+                meshGo.AddComponent<MeshFilter>().sharedMesh = _cachedVanillaDieMesh;
+                var mr = meshGo.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = _cachedVanillaDieMat;
+                mr.shadowCastingMode = ShadowCastingMode.On;
+                mr.receiveShadows = true;
+
+                if (_cachedVanillaDieOutlineMesh != null && _cachedVanillaDieOutlineMat != null)
+                {
+                    var outGo = new GameObject("OUT_IvoryCube");
+                    if (noLightLayer >= 0) outGo.layer = noLightLayer;
+                    outGo.transform.SetParent(meshGo.transform, false);
+                    outGo.transform.localPosition = _cachedVanillaDieOutlineLocalOffset;
+                    outGo.transform.localRotation = Quaternion.identity;
+                    outGo.transform.localScale = Vector3.one;
+                    outGo.AddComponent<MeshFilter>().sharedMesh = _cachedVanillaDieOutlineMesh;
+                    var outMr = outGo.AddComponent<MeshRenderer>();
+                    outMr.sharedMaterial = _cachedVanillaDieOutlineMat;
+                    outMr.shadowCastingMode = ShadowCastingMode.Off;
+                    outMr.receiveShadows = false;
+                }
             }
             _renderedDiceCountOnActiveBowl = targetDice;
         }
@@ -906,10 +1031,12 @@ namespace BluePrinceExpansion
             for (int i = 0; i < vc; i++)
             {
                 var v = mg.Verts[i];
-                var p = new Vector3((v.x - cx) * scale, (v.y - minY) * scale, (v.z - cz) * scale);
+                // Vanilla Shrine Statue in WEST SECTOR.asset faces +Z; rotate 180 deg around Y (det = +1)
+                // so its front faces -Z, matching TryFindChapelMiniShrineSurface, CoinSink, and SHRINE MENU camera.
+                var p = new Vector3(-(v.x - cx) * scale, (v.y - minY) * scale, -(v.z - cz) * scale);
                 verts[i] = p;
                 var n = mg.Normals[i];
-                norms[i] = n.sqrMagnitude > 1e-6f ? n.normalized : Vector3.up;
+                norms[i] = n.sqrMagnitude > 1e-6f ? new Vector3(-n.x, n.y, -n.z).normalized : Vector3.up;
                 // Rough-stone UV2 swatch matching Bequest__MasterMaterial
                 uv2[i] = new Vector2(0.435f, 0.375f);
             }
@@ -1096,7 +1223,7 @@ namespace BluePrinceExpansion
                     toCenter.y = 0f;
                     if (toCenter.sqrMagnitude < 0.01f) toCenter = roomRoot.forward;
                     toCenter.Normalize();
-                    // OBJ front faces -Z in Unity (-Y in Blender) -> rotate 180 deg around Y so front faces the aisle
+                    // Baked Mini-Shrine mesh front faces -Z -> align -forward toward aisle so statue faces the room
                     worldPos = center;
                     worldRot = Quaternion.LookRotation(-toCenter, Vector3.up);
                     return true;
@@ -1632,95 +1759,142 @@ namespace BluePrinceExpansion
         private bool IsAimingAtMiniShrine()
         {
             var cam = GetMainCamera();
-            if (cam == null || _activeMiniShrine == null) return false;
-            if ((cam.transform.position - _activeMiniShrine.transform.position).sqrMagnitude > 25f) return false;
-
-            var hits = Physics.RaycastAll(
-                cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f)),
-                4.0f,
-                ~0,
-                QueryTriggerInteraction.Collide);
-            if (hits == null || hits.Length == 0) return false;
-
-            float bestShrineDist = float.MaxValue;
-            float closestSolidDist = float.MaxValue;
-            for (int i = 0; i < hits.Length; i++)
+            if (cam == null || _activeMiniShrine == null)
             {
-                var col = hits[i].collider;
-                if (col == null) continue;
-                float d = hits[i].distance;
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(MiniShrineHoverKey);
+                return false;
+            }
+            if ((cam.transform.position - _activeMiniShrine.transform.position).sqrMagnitude > 28f)
+            {
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(MiniShrineHoverKey);
+                return false;
+            }
 
-                bool isShrine = false;
-                for (var t = col.transform; t != null; t = t.parent)
+            var ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+            var hits = Physics.RaycastAll(ray, 4.0f, ~0, QueryTriggerInteraction.Collide);
+            for (int pass = 0; pass < 2; pass++)
+            {
+                if (pass == 1)
                 {
-                    if (t.gameObject == _activeMiniShrine || t.name == MiniShrineObjectName)
+                    if (!BluePrinceFramework.Interaction.ExpansionInputService.IsControllerActive()) break;
+                    hits = Physics.SphereCastAll(ray, 0.24f, 4.2f, ~0, QueryTriggerInteraction.Collide);
+                }
+                if (hits == null || hits.Length == 0) continue;
+
+                float bestShrineDist = float.MaxValue;
+                float closestSolidDist = float.MaxValue;
+                Collider matchedCol = null;
+                for (int i = 0; i < hits.Length; i++)
+                {
+                    var col = hits[i].collider;
+                    if (col == null) continue;
+                    float d = hits[i].distance;
+
+                    bool isShrine = false;
+                    for (var t = col.transform; t != null; t = t.parent)
                     {
-                        isShrine = true;
-                        break;
+                        if (t.gameObject == _activeMiniShrine || t.name == MiniShrineObjectName)
+                        {
+                            isShrine = true;
+                            break;
+                        }
+                    }
+
+                    if (isShrine)
+                    {
+                        if (d < bestShrineDist) { bestShrineDist = d; matchedCol = col; }
+                    }
+                    else if (!col.isTrigger && d < closestSolidDist)
+                    {
+                        closestSolidDist = d;
                     }
                 }
 
-                if (isShrine)
+                if (bestShrineDist < float.MaxValue && bestShrineDist <= closestSolidDist + 0.30f)
                 {
-                    if (d < bestShrineDist) bestShrineDist = d;
-                }
-                else if (!col.isTrigger && d < closestSolidDist)
-                {
-                    closestSolidDist = d;
+                    if (matchedCol != null)
+                        BluePrinceFramework.Interaction.WorldHoverMagnet.SetActiveTarget(MiniShrineHoverKey, matchedCol);
+                    else
+                        BluePrinceFramework.Interaction.WorldHoverMagnet.SetActiveTarget(MiniShrineHoverKey, _activeMiniShrine, _activeMiniShrine.transform.position);
+                    return true;
                 }
             }
 
-            return bestShrineDist < float.MaxValue && bestShrineDist <= closestSolidDist + 0.30f;
+            BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(MiniShrineHoverKey);
+            return false;
         }
 
         private bool IsAimingAtChapelAltar()
         {
             var cam = GetMainCamera();
-            if (cam == null) return false;
-            if (_activeChapelBowl != null && (cam.transform.position - _activeChapelBowl.transform.position).sqrMagnitude > 25f)
+            if (cam == null)
+            {
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
                 return false;
+            }
+            if (_activeChapelBowl != null && (cam.transform.position - _activeChapelBowl.transform.position).sqrMagnitude > 28f)
+            {
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
+                return false;
+            }
 
             // Use RaycastAll so invisible Chapel room/audio triggers never swallow aiming at the Turtle Bowl or altar!
-            var hits = Physics.RaycastAll(
-                cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f)),
-                4.2f,
-                ~0,
-                QueryTriggerInteraction.Collide);
-            if (hits == null || hits.Length == 0) return false;
-
-            float bestAltarDist = float.MaxValue;
-            float closestSolidDist = float.MaxValue;
-
-            for (int i = 0; i < hits.Length; i++)
+            var ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+            var hits = Physics.RaycastAll(ray, 4.2f, ~0, QueryTriggerInteraction.Collide);
+            for (int pass = 0; pass < 2; pass++)
             {
-                var col = hits[i].collider;
-                if (col == null) continue;
-                float d = hits[i].distance;
-
-                bool isAltarHit = false;
-                for (var t = col.transform; t != null; t = t.parent)
+                if (pass == 1)
                 {
-                    string n = t.name ?? "";
-                    if (n == BowlObjectName) { isAltarHit = true; break; }
-                    if (n.IndexOf("altar", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        n.IndexOf("offering", StringComparison.OrdinalIgnoreCase) >= 0)
+                    if (!BluePrinceFramework.Interaction.ExpansionInputService.IsControllerActive()) break;
+                    hits = Physics.SphereCastAll(ray, 0.24f, 4.4f, ~0, QueryTriggerInteraction.Collide);
+                }
+                if (hits == null || hits.Length == 0) continue;
+
+                float bestAltarDist = float.MaxValue;
+                float closestSolidDist = float.MaxValue;
+                Collider matchedCol = null;
+
+                for (int i = 0; i < hits.Length; i++)
+                {
+                    var col = hits[i].collider;
+                    if (col == null) continue;
+                    float d = hits[i].distance;
+
+                    bool isAltarHit = false;
+                    for (var t = col.transform; t != null; t = t.parent)
                     {
-                        isAltarHit = true;
-                        break;
+                        string n = t.name ?? "";
+                        if (n == BowlObjectName) { isAltarHit = true; break; }
+                        if (n.IndexOf("altar", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            n.IndexOf("offering", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            isAltarHit = true;
+                            break;
+                        }
+                    }
+
+                    if (isAltarHit)
+                    {
+                        if (d < bestAltarDist) { bestAltarDist = d; matchedCol = col; }
+                    }
+                    else if (!col.isTrigger && d < closestSolidDist)
+                    {
+                        closestSolidDist = d;
                     }
                 }
 
-                if (isAltarHit)
+                if (bestAltarDist < float.MaxValue && bestAltarDist <= closestSolidDist + 0.16f)
                 {
-                    if (d < bestAltarDist) bestAltarDist = d;
-                }
-                else if (!col.isTrigger && d < closestSolidDist)
-                {
-                    closestSolidDist = d;
+                    if (matchedCol != null)
+                        BluePrinceFramework.Interaction.WorldHoverMagnet.SetActiveTarget(HoverCursorKey, matchedCol);
+                    else if (_activeChapelBowl != null)
+                        BluePrinceFramework.Interaction.WorldHoverMagnet.SetActiveTarget(HoverCursorKey, _activeChapelBowl, _activeChapelBowl.transform.position);
+                    return true;
                 }
             }
 
-            return bestAltarDist < float.MaxValue && bestAltarDist <= closestSolidDist + 0.16f;
+            BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
+            return false;
         }
 
         // --------------------------------------------------------------------
@@ -1734,6 +1908,7 @@ namespace BluePrinceExpansion
 
             var headline = fsm.FsmVariables.FindFsmString("HEADLINE");
             var typeStr = fsm.FsmVariables.FindFsmString("TYPE");
+            var descStr = fsm.FsmVariables.FindFsmString("DESCRIPTION");
 
             if (makeSacred)
             {
@@ -1746,6 +1921,11 @@ namespace BluePrinceExpansion
                 {
                     if (_origChapelType == null) _origChapelType = typeStr.Value;
                     typeStr.Value = "  <size=4> </size> Entry, <color=#E57BB2>Pink Room</color>";
+                }
+                if (descStr != null)
+                {
+                    if (_origChapelDescription == null) _origChapelDescription = descStr.Value;
+                    descStr.Value = SacredChapelDescription;
                 }
 
                 // Swap CHAPEL's red-bordered floorplan/map card textures to Verra rose-pink borders!
@@ -1763,14 +1943,30 @@ namespace BluePrinceExpansion
 
                     if (!_pinkChapelTextures.TryGetValue(key, out var pinkTex) || pinkTex == null)
                     {
-                        if (recoloredThisCall >= maxTexturesThisFrame)
+                        // Reuse already-recolored texture if another slot shares the exact same source Texture asset
+                        IntPtr srcPtr = _origChapelTextures[key].Pointer;
+                        foreach (var kv in _origChapelTextures)
                         {
-                            allDone = false;
-                            continue;
+                            if (kv.Value != null && kv.Value.Pointer == srcPtr &&
+                                _pinkChapelTextures.TryGetValue(kv.Key, out var existingPink) && existingPink != null)
+                            {
+                                pinkTex = existingPink;
+                                _pinkChapelTextures[key] = pinkTex;
+                                break;
+                            }
                         }
-                        pinkTex = RecolorCardBorderToPink(_origChapelTextures[key]);
-                        if (pinkTex != null) _pinkChapelTextures[key] = pinkTex;
-                        recoloredThisCall++;
+
+                        if (pinkTex == null)
+                        {
+                            if (recoloredThisCall >= maxTexturesThisFrame)
+                            {
+                                allDone = false;
+                                continue;
+                            }
+                            pinkTex = RecolorCardBorderToPink(_origChapelTextures[key]);
+                            if (pinkTex != null) _pinkChapelTextures[key] = pinkTex;
+                            recoloredThisCall++;
+                        }
                     }
 
                     if (pinkTex != null) tv.Value = pinkTex;
@@ -1787,6 +1983,7 @@ namespace BluePrinceExpansion
             {
                 if (headline != null && _origChapelHeadline != null) headline.Value = _origChapelHeadline;
                 if (typeStr != null && _origChapelType != null) typeStr.Value = _origChapelType;
+                if (descStr != null && _origChapelDescription != null) descStr.Value = _origChapelDescription;
 
                 foreach (var kv in _origChapelTextures)
                 {

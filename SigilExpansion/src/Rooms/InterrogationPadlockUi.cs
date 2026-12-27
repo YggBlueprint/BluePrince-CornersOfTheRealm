@@ -1,5 +1,6 @@
 using System;
 using BluePrinceExpansion.World;
+using BluePrinceFramework.Interaction;
 using BluePrinceFramework.UI;
 using Il2Cpp;
 using UnityEngine;
@@ -74,6 +75,7 @@ namespace BluePrinceExpansion.Rooms
         private int _hoveredWheel = -1;
         private int _hoveredDir; // -1 = left (<), +1 = right (>), 0 = none
         private bool _hoveredButton;
+        private bool _usingControllerFocus;
 
         // Short diegetic animations (wrong-code rattle, auto-unlock settle, shackle pop, & Orchard-style lock drop)
         private float _shakeTimer;
@@ -156,6 +158,8 @@ namespace BluePrinceExpansion.Rooms
             _hoveredWheel = -1;
             _hoveredDir = 0;
             _hoveredButton = false;
+            _usingControllerFocus = ExpansionInputService.IsControllerActive();
+            ExpansionInputService.ResetNavigationRepeat();
 
             if (_pivotTf != null)
             {
@@ -348,32 +352,41 @@ namespace BluePrinceExpansion.Rooms
             if (Time.frameCount <= _openedFrame + 1)
                 return;
 
-            // 4. Dismiss on Escape or Right-Click
-            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1))
+            // 4. Dismiss on Escape, Right-Click, or Controller Back
+            if (ExpansionInputService.IsUiCancelDown())
             {
                 Close(restoreCursor: true);
                 return;
             }
 
-            // 5. Keyboard navigation & direct digit entry (0..9, arrows/WASD, Enter/Space)
-            HandleKeyboardInput();
+            // 5. Controller & keyboard navigation + direct digit entry (0..9, arrows/WASD/D-pad/stick, Enter/Space/A)
+            HandleKeyboardAndControllerInput();
 
             // 6. Raycast mouse pointer through /UI OVERLAY CAM directly against padlock Collider.Raycast
             HandlePointerInput();
         }
 
-        private void HandleKeyboardInput()
+        private void HandleKeyboardAndControllerInput()
         {
-            if (Input.GetKeyDown(KeyCode.UpArrow) || Input.GetKeyDown(KeyCode.W))
-                _selectedWheel = (_selectedWheel + 3) % 4;
-            else if (Input.GetKeyDown(KeyCode.DownArrow) || Input.GetKeyDown(KeyCode.S))
-                _selectedWheel = (_selectedWheel + 1) % 4;
-            else if (Input.GetKeyDown(KeyCode.RightArrow) || Input.GetKeyDown(KeyCode.D))
-                StepWheel(_selectedWheel, +1);
-            else if (Input.GetKeyDown(KeyCode.LeftArrow) || Input.GetKeyDown(KeyCode.A))
-                StepWheel(_selectedWheel, -1);
-            else if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter) || Input.GetKeyDown(KeyCode.Space))
+            Vector2Int nav = ExpansionInputService.GetNavigationPulse(includeKeyboardArrows: true, includeWasd: true);
+            if (nav != Vector2Int.zero)
+            {
+                _usingControllerFocus = true;
+                if (nav.y > 0)
+                    _selectedWheel = (_selectedWheel + 3) % 4;
+                else if (nav.y < 0)
+                    _selectedWheel = (_selectedWheel + 1) % 4;
+                else if (nav.x > 0)
+                    StepWheel(_selectedWheel, +1);
+                else if (nav.x < 0)
+                    StepWheel(_selectedWheel, -1);
+
+                UpdateArrowHighlights(_selectedWheel, nav.x);
+            }
+            else if (ExpansionInputService.IsUiConfirmOrKeyboardEnterDown())
+            {
                 TrySubmitCode();
+            }
 
             for (int d = 0; d <= 9; d++)
             {
@@ -381,6 +394,8 @@ namespace BluePrinceExpansion.Rooms
                 {
                     SetWheelDigit(_selectedWheel, d);
                     _selectedWheel = (_selectedWheel + 1) % 4;
+                    if (_usingControllerFocus)
+                        UpdateArrowHighlights(_selectedWheel, 0);
                     break;
                 }
             }
@@ -453,7 +468,19 @@ namespace BluePrinceExpansion.Rooms
         {
             HitTestScreenPoint(Input.mousePosition, out int newHoverWheel, out int newHoverDir, out bool newHoverButton, out bool hitPadlockAnywhere);
 
-            if (newHoverWheel != _hoveredWheel || newHoverDir != _hoveredDir)
+            if (ExpansionInputService.DidMouseMoveThisFrame() && !ExpansionInputService.IsControllerActive())
+                _usingControllerFocus = false;
+
+            if (_usingControllerFocus)
+            {
+                if (_hoveredWheel != _selectedWheel || _hoveredDir != 0)
+                {
+                    _hoveredWheel = _selectedWheel;
+                    _hoveredDir = 0;
+                    UpdateArrowHighlights(_selectedWheel, 0);
+                }
+            }
+            else if (newHoverWheel != _hoveredWheel || newHoverDir != _hoveredDir)
             {
                 _hoveredWheel = newHoverWheel;
                 _hoveredDir = newHoverDir;
@@ -495,13 +522,15 @@ namespace BluePrinceExpansion.Rooms
         {
             for (int w = 0; w < 4; w++)
             {
-                bool leftHot = w == hoveredWheel && hoveredDir < 0;
-                bool rightHot = w == hoveredWheel && hoveredDir > 0;
+                bool wheelFocusedBoth = _usingControllerFocus && w == hoveredWheel && hoveredDir == 0;
+                bool leftHot = wheelFocusedBoth || (w == hoveredWheel && hoveredDir < 0);
+                bool rightHot = wheelFocusedBoth || (w == hoveredWheel && hoveredDir > 0);
+                float hotScale = wheelFocusedBoth ? 1.24f : 1.32f;
 
                 if (_leftArrowTf[w] != null)
-                    _leftArrowTf[w].localScale = _leftArrowBaseScale[w] * (leftHot ? 1.32f : 1.0f);
+                    _leftArrowTf[w].localScale = _leftArrowBaseScale[w] * (leftHot ? hotScale : 1.0f);
                 if (_rightArrowTf[w] != null)
-                    _rightArrowTf[w].localScale = _rightArrowBaseScale[w] * (rightHot ? 1.32f : 1.0f);
+                    _rightArrowTf[w].localScale = _rightArrowBaseScale[w] * (rightHot ? hotScale : 1.0f);
 
                 if (_leftArrowMat[w] != null)
                     SetArrowMaterialColor(_leftArrowMat[w], leftHot ? ArrowHoverColor : ArrowIdleColor);

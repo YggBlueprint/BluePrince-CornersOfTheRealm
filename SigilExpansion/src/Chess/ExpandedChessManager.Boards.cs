@@ -786,53 +786,67 @@ namespace BluePrinceExpansion.Chess
             // and non-board solid geometry cleanly blocks click-through.
             string hitRedTrialId = null;
             int hitBluePowerId = 0;
+            Collider hitPieceCol = null;
             float bestDist = float.MaxValue;
             float closestSolidDist = float.MaxValue;
 
             var ray = _cachedMainCam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
             var hits = Physics.RaycastAll(ray, 4.2f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide);
-            for (int i = 0; i < hits.Length; i++)
+            for (int pass = 0; pass < 2; pass++)
             {
-                var h = hits[i];
-                var col = h.collider;
-                var tr = h.transform;
-                if (col == null || tr == null) continue;
-
-                bool belongsToBoard = false;
-                for (Transform p = tr; p != null; p = p.parent)
+                if (pass == 1)
                 {
-                    if (p.gameObject == _entranceChessGo)
-                    {
-                        belongsToBoard = true;
+                    if (!string.IsNullOrEmpty(hitRedTrialId) || hitBluePowerId > 0 || !BluePrinceFramework.Interaction.ExpansionInputService.IsControllerActive())
                         break;
+                    hits = Physics.SphereCastAll(ray, 0.22f, 4.2f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide);
+                    closestSolidDist = float.MaxValue;
+                }
+
+                for (int i = 0; i < hits.Length; i++)
+                {
+                    var h = hits[i];
+                    var col = h.collider;
+                    var tr = h.transform;
+                    if (col == null || tr == null) continue;
+
+                    bool belongsToBoard = false;
+                    for (Transform p = tr; p != null; p = p.parent)
+                    {
+                        if (p.gameObject == _entranceChessGo)
+                        {
+                            belongsToBoard = true;
+                            break;
+                        }
                     }
-                }
-                if (!belongsToBoard)
-                {
-                    if (!col.isTrigger && h.distance < closestSolidDist)
-                        closestSolidDist = h.distance;
-                    continue;
-                }
+                    if (!belongsToBoard)
+                    {
+                        if (!col.isTrigger && h.distance < closestSolidDist)
+                            closestSolidDist = h.distance;
+                        continue;
+                    }
 
-                if (h.distance >= bestDist) continue;
+                    if (h.distance >= bestDist) continue;
 
-                string nm = tr.name ?? "";
-                if (nm.StartsWith("CotR_EH_Red_", StringComparison.Ordinal))
-                {
-                    string candidateId = nm.Substring("CotR_EH_Red_".Length);
-                    if (redChallengeAvailable || (hasDefeatedRedToInspect && IsRedPieceShattered(candidateId)))
+                    string nm = tr.name ?? "";
+                    if (nm.StartsWith("CotR_EH_Red_", StringComparison.Ordinal))
+                    {
+                        string candidateId = nm.Substring("CotR_EH_Red_".Length);
+                        if (redChallengeAvailable || (hasDefeatedRedToInspect && IsRedPieceShattered(candidateId)))
+                        {
+                            bestDist = h.distance;
+                            hitRedTrialId = candidateId;
+                            hitBluePowerId = 0;
+                            hitPieceCol = col;
+                        }
+                    }
+                    else if (blueAvailable && nm.StartsWith("CotR_EH_Blue_", StringComparison.Ordinal) &&
+                             int.TryParse(nm.Substring("CotR_EH_Blue_".Length), out int pid))
                     {
                         bestDist = h.distance;
-                        hitRedTrialId = candidateId;
-                        hitBluePowerId = 0;
+                        hitBluePowerId = pid;
+                        hitRedTrialId = null;
+                        hitPieceCol = col;
                     }
-                }
-                else if (blueAvailable && nm.StartsWith("CotR_EH_Blue_", StringComparison.Ordinal) &&
-                         int.TryParse(nm.Substring("CotR_EH_Blue_".Length), out int pid))
-                {
-                    bestDist = h.distance;
-                    hitBluePowerId = pid;
-                    hitRedTrialId = null;
                 }
             }
 
@@ -840,14 +854,20 @@ namespace BluePrinceExpansion.Chess
             {
                 hitRedTrialId = null;
                 hitBluePowerId = 0;
+                hitPieceCol = null;
             }
 
             bool hovering = !string.IsNullOrEmpty(hitRedTrialId) || hitBluePowerId > 0;
             NativeBlueprintUi.SetWorldHoverCursor(EntranceHoverKey, hovering);
+            if (hovering && hitPieceCol != null)
+                BluePrinceFramework.Interaction.WorldHoverMagnet.SetActiveTarget(EntranceHoverKey, hitPieceCol);
+            else
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(EntranceHoverKey);
 
-            if (hovering && Input.GetMouseButtonDown(0))
+            if (hovering && (Input.GetMouseButtonDown(0) || BluePrinceFramework.Interaction.ExpansionInputService.IsWorldInteractDown()))
             {
                 NativeBlueprintUi.SetWorldHoverCursor(EntranceHoverKey, false);
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(EntranceHoverKey);
                 if (!string.IsNullOrEmpty(hitRedTrialId))
                     OpenRedTrialInspectConfirm(hitRedTrialId);
                 else if (hitBluePowerId > 0)

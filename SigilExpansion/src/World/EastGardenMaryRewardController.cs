@@ -485,8 +485,9 @@ namespace BluePrinceExpansion.World
             if (Cursor.lockState != CursorLockMode.Locked) Cursor.lockState = CursorLockMode.Locked;
             if (Cursor.visible) Cursor.visible = false;
 
-            // Allow clean Esc skip on replay runs only (first-time narrative moment stays unskippable)
-            if (_isReplayRun && _phase != CutscenePhase.FadeIn && _phaseElapsed > 0.35f && Input.GetKeyDown(KeyCode.Escape))
+            // Allow clean Esc / controller Cancel skip on replay runs only (first-time narrative moment stays unskippable)
+            if (_isReplayRun && _phase != CutscenePhase.FadeIn && _phaseElapsed > 0.35f &&
+                BluePrinceFramework.Interaction.ExpansionInputService.IsUiCancelDown(allowRightClick: false))
             {
                 EnsureRestingLetterSpawnedAndRegistered();
                 AbortCutscene(restoreControl: true);
@@ -1171,7 +1172,7 @@ namespace BluePrinceExpansion.World
                 includeLetterheadOnPage1: false,
                 envelopeCoverText: "For Simon\nat the end of the marigolds",
                 hideEnvelopeStamp: true,
-                preferredFontHint: "handwritten",
+                preferredFontHint: "mary",
                 fontSizeScale: 0.94f,
                 paperTint: new Color(0.95f, 0.92f, 0.86f, 1f),
                 envelopeTint: new Color(0.90f, 0.87f, 0.94f, 1f),

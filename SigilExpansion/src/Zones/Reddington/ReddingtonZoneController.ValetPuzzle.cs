@@ -814,10 +814,11 @@ namespace BluePrinceExpansion.World
                 includeLetterheadOnPage1: false,
                 envelopeCoverText: null,
                 hideEnvelopeStamp: true,
-                preferredFontHint: "handwritten",
+                preferredFontHint: "hartley",
                 fontSizeScale: 0.90f,
                 paperTint: warmCreamPaper,
-                inkColor: darkInk);
+                inkColor: darkInk,
+                pageFontHints: new[] { "hartley", "herbert" });
 
             // 2. East Gatepost Brass Mailbox Envelope (Envelope Page 0 showing "No. 8, Upper Alley" + Herbert's Nov 1 letter!)
             string[] mailboxPages =
@@ -842,8 +843,8 @@ namespace BluePrinceExpansion.World
                 includeLetterheadOnPage1: true,
                 envelopeCoverText: "Mr. Hartley Ruota\nNo. 8, Upper Alley\nReddington",
                 hideEnvelopeStamp: false,
-                preferredFontHint: "handwritten",
-                fontSizeScale: 0.92f,
+                preferredFontHint: "herbert",
+                fontSizeScale: 0.90f,
                 paperTint: warmCreamPaper,
                 inkColor: darkInk);
 
@@ -864,7 +865,7 @@ namespace BluePrinceExpansion.World
                 includeLetterheadOnPage1: false,
                 envelopeCoverText: null,
                 hideEnvelopeStamp: true,
-                preferredFontHint: "handwritten",
+                preferredFontHint: "hartley",
                 fontSizeScale: 0.94f,
                 paperTint: warmCreamPaper,
                 inkColor: darkInk);

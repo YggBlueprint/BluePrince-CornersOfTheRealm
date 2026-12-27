@@ -18,14 +18,15 @@ namespace BluePrinceExpansion.World
     /// into Mount Holly Estate (level2, GroundPanel 2c..8c: X=[61.20..70.80], Z=[27.20..86.70], Y=0.00).
     ///
     /// Features:
-    ///   - 5 x 17 braided labyrinth (99 walkable edges, 7 exits: S1-S3, N1-N3, ST aligned to vanilla
+    ///   - 5 x 17 braided labyrinth (101 walkable edges, 7 exits: S1-S3, N1-N3, ST aligned to vanilla
     ///     Stone Arbor & Man Statue B at Z=46.44m — vanilla statue & arbor stay untouched in level2!).
     ///   - 74 curb-less 2x2 full-path-width wildflower carpets (296 instanced sub-tiles built from
     ///     12 lean reusable OBJs: 4 species x 3 organic variants, tinted across all 8 canonical colors
     ///     and combined into 4 static spatial chunks for ultra-low draw calls).
     ///   - 100% pure-managed off-thread OBJ parsing (zero UnityEngine/Il2Cpp calls on Task.Run).
     ///   - Silent puzzle tracking (ZERO per-step audio cues on any path; rewards TBD -> debug text on succeed):
-    ///       1. Solution 1 (No Red Flowers -> ST): Unique start S3 (4,0) -> ST (4,5) [16 cells].
+    ///       1. Solution 1 (No Red Flowers -> ST): Unique start S3 (4,0) -> ST (4,5) [West Arch, 14 cells;
+    ///          2 tempting straight-North Red Rose corridors at (4,1) and (3,3)].
     ///       2. Solution 2 (Rosewary / No Roses -> ST): Unique start N3 (4,16) -> ST (4,5) [34 cells].
     ///          Halfway through (~17 unique Rose-free cells), starts Auravei's music progression
     ///          (`Baroness 1` -> `Baroness 2`).
@@ -77,7 +78,7 @@ namespace BluePrinceExpansion.World
             new Color(0.92f, 0.90f, 0.84f, 1f), // 7: Wh (Mora-Jai Warm Ivory)
         };
 
-        // Exact 99 verified open edges from verify_maze.py (c1, r1, c2, r2)
+        // Exact 101 verified open edges from verify_maze.py (c1, r1, c2, r2)
         private static readonly int[,] OpenEdges =
         {
             { 0, 0, 0, 1 }, { 0, 0, 1, 0 }, { 0, 1, 0, 2 }, { 0, 1, 1, 1 },
@@ -97,14 +98,15 @@ namespace BluePrinceExpansion.World
             { 2, 10, 3, 10 }, { 2, 11, 2, 12 }, { 2, 11, 3, 11 }, { 2, 12, 3, 12 },
             { 2, 13, 2, 14 }, { 2, 13, 3, 13 }, { 2, 14, 2, 15 }, { 2, 14, 3, 14 },
             { 2, 15, 3, 15 }, { 2, 16, 3, 16 }, { 3, 0, 3, 1 }, { 3, 0, 4, 0 },
-            { 3, 1, 4, 1 }, { 3, 2, 3, 3 }, { 3, 2, 4, 2 }, { 3, 3, 4, 3 },
+            { 3, 1, 3, 2 }, { 3, 2, 3, 3 }, { 3, 2, 4, 2 }, { 3, 3, 3, 4 },
             { 3, 4, 4, 4 }, { 3, 5, 3, 6 }, { 3, 5, 4, 5 }, { 3, 6, 3, 7 },
             { 3, 7, 3, 8 }, { 3, 7, 4, 7 }, { 3, 8, 4, 8 }, { 3, 9, 3, 10 },
             { 3, 10, 4, 10 }, { 3, 11, 3, 12 }, { 3, 11, 4, 11 }, { 3, 12, 3, 13 },
             { 3, 12, 4, 12 }, { 3, 13, 3, 14 }, { 3, 14, 4, 14 }, { 3, 15, 3, 16 },
-            { 3, 15, 4, 15 }, { 4, 1, 4, 2 }, { 4, 3, 4, 4 }, { 4, 5, 4, 6 },
-            { 4, 6, 4, 7 }, { 4, 8, 4, 9 }, { 4, 9, 4, 10 }, { 4, 11, 4, 12 },
-            { 4, 12, 4, 13 }, { 4, 13, 4, 14 }, { 4, 15, 4, 16 },
+            { 3, 15, 4, 15 }, { 4, 0, 4, 1 }, { 4, 1, 4, 2 }, { 4, 2, 4, 3 },
+            { 4, 3, 4, 4 }, { 4, 5, 4, 6 }, { 4, 6, 4, 7 }, { 4, 8, 4, 9 },
+            { 4, 9, 4, 10 }, { 4, 11, 4, 12 }, { 4, 12, 4, 13 }, { 4, 13, 4, 14 },
+            { 4, 15, 4, 16 },
         };
 
         // Exact 74 verified flower cells from verify_maze.py (c, r, colorIdx, speciesIdx)
@@ -122,10 +124,10 @@ namespace BluePrinceExpansion.World
             { 2, 6, 6, 0 }, { 2, 7, 0, 1 }, { 2, 9, 1, 3 }, { 2, 10, 1, 0 },
             { 2, 11, 4, 3 }, { 2, 13, 5, 2 }, { 2, 14, 0, 0 }, { 2, 15, 0, 2 },
             { 2, 16, 2, 1 }, { 3, 0, 0, 0 }, { 3, 1, 5, 3 }, { 3, 2, 2, 2 },
-            { 3, 3, 4, 0 }, { 3, 4, 2, 0 }, { 3, 5, 7, 2 }, { 3, 6, 0, 0 },
+            { 3, 3, 3, 0 }, { 3, 4, 2, 0 }, { 3, 5, 7, 2 }, { 3, 6, 0, 0 },
             { 3, 7, 3, 3 }, { 3, 8, 6, 2 }, { 3, 9, 3, 2 }, { 3, 10, 3, 3 },
             { 3, 11, 7, 2 }, { 3, 12, 7, 0 }, { 3, 13, 7, 3 }, { 3, 14, 4, 2 },
-            { 3, 15, 5, 3 }, { 3, 16, 3, 0 }, { 4, 0, 7, 1 }, { 4, 1, 1, 0 },
+            { 3, 15, 5, 3 }, { 3, 16, 3, 0 }, { 4, 0, 7, 1 }, { 4, 1, 3, 0 },
             { 4, 3, 7, 3 }, { 4, 4, 5, 2 }, { 4, 7, 1, 2 }, { 4, 8, 6, 3 },
             { 4, 9, 0, 2 }, { 4, 11, 5, 3 }, { 4, 12, 6, 2 }, { 4, 14, 2, 3 },
             { 4, 15, 7, 2 }, { 4, 16, 3, 3 },
@@ -691,7 +693,7 @@ namespace BluePrinceExpansion.World
             int[] steps;
             if (solutionIndex == 1)
             {
-                int[,] p = { {4,0},{3,0},{3,1},{4,1},{4,2},{3,2},{3,3},{4,3},{4,4},{3,4},{2,4},{2,5},{2,6},{3,6},{3,5},{4,5} };
+                int[,] p = { {4,0},{3,0},{3,1},{3,2},{4,2},{4,3},{4,4},{3,4},{2,4},{2,5},{2,6},{3,6},{3,5},{4,5} };
                 steps = PackSteps(LocSouthLawn, p);
             }
             else if (solutionIndex == 2)
@@ -1371,7 +1373,7 @@ namespace BluePrinceExpansion.World
             CacheMeshFilters(lampsGo, out _lampsMainMf, out _lampsHullMf);
             BuildMazeLanternLights(_root.transform);
 
-            // 4. Crisp Airtight BoxCollider Walls Along All Solid Hedge Edges (All 99 Open Links + 7 Exits Clear!)
+            // 4. Crisp Airtight BoxCollider Walls Along All Solid Hedge Edges (All 101 Open Links + 7 Exits Clear!)
             BuildMazeColliders(_root.transform);
 
             // 5. Surgically recess ESideFacade/7/Rank7's protruding semicircular turret (vanilla X<=64.13)

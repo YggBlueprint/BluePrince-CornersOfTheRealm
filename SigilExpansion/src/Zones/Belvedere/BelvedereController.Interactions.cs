@@ -371,7 +371,7 @@ namespace BluePrinceExpansion.World
                     bool newly = Orindia.OrindianCastleGrid.UnlockOrindianRoom("effigy_chamber");
                     ExpansionCore.DebugInfo($"[Belvedere] Permanently added Found Floorplan 'effigy_chamber' to Orindian Castle Rank 3 pool (newlyUnlocked={newly}).");
                 },
-                preferredFontHint: "handwritten",
+                preferredFontHint: "mary",
                 fontSizeScale: 0.90f,
                 inkColor: new Color(0.10f, 0.14f, 0.26f, 0.96f),
                 magFov: 10.0f,
@@ -930,8 +930,8 @@ namespace BluePrinceExpansion.World
                 includeLetterheadOnPage1: false,
                 envelopeCoverText: "S&R Mining Co.\nPrivate - June 19, 1918",
                 hideEnvelopeStamp: true,
-                preferredFontHint: "handwritten",
-                fontSizeScale: 0.96f,
+                preferredFontHint: "typewriter_sinclair",
+                fontSizeScale: 0.84f,
                 paperTint: new Color(0.93f, 0.89f, 0.80f, 1f),
                 envelopeTint: new Color(0.88f, 0.83f, 0.72f, 1f),
                 inkColor: new Color(0.15f, 0.12f, 0.08f, 1f));

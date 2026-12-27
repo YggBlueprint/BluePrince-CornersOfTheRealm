@@ -1130,8 +1130,8 @@ namespace BluePrinceExpansion.Rooms
                 includeLetterheadOnPage1: false,
                 envelopeCoverText: "CASE FILE 87-0221\nDet. Bon Margle",
                 hideEnvelopeStamp: true,
-                preferredFontHint: "typewriter",
-                fontSizeScale: 0.90f,
+                preferredFontHint: "typewriter_neat",
+                fontSizeScale: 0.85f,
                 paperTint: new Color(0.93f, 0.90f, 0.84f, 1f),
                 envelopeTint: new Color(0.54f, 0.48f, 0.42f, 1f),
                 inkColor: new Color(0.11f, 0.09f, 0.08f, 1f));
@@ -1169,8 +1169,8 @@ namespace BluePrinceExpansion.Rooms
                 includeLetterheadOnPage1: false,
                 envelopeCoverText: "WRIT OF NOBLE SUMMONS\nOct 6, 1993",
                 hideEnvelopeStamp: true,
-                preferredFontHint: "typewriter",
-                fontSizeScale: 0.90f,
+                preferredFontHint: "typewriter_neat",
+                fontSizeScale: 0.78f,
                 paperTint: new Color(0.95f, 0.92f, 0.87f, 1f),
                 envelopeTint: new Color(0.78f, 0.34f, 0.32f, 1f),
                 inkColor: new Color(0.16f, 0.05f, 0.05f, 1f));
@@ -1221,7 +1221,7 @@ namespace BluePrinceExpansion.Rooms
                 includeLetterheadOnPage1: false,
                 envelopeCoverText: null,
                 hideEnvelopeStamp: true,
-                preferredFontHint: "handwritten",
+                preferredFontHint: "margle",
                 fontSizeScale: 0.90f,
                 paperTint: new Color(0.95f, 0.91f, 0.75f, 1f),
                 inkColor: new Color(0.18f, 0.05f, 0.05f, 1f));

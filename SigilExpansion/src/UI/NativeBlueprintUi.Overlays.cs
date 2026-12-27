@@ -26,6 +26,8 @@ namespace BluePrinceExpansion
             _activeContentRect = null;
             _activeButtons.Clear();
             _hoveredButton = null;
+            _focusedButtonIndex = -1;
+            _modalUsingControllerFocus = false;
             ClearErajaWatchRefs(fadeAmbience: true);
             ClearMoraJaiInspectRefs();
 

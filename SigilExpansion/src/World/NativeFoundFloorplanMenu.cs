@@ -1,4 +1,5 @@
 using System;
+using BluePrinceFramework.Interaction;
 using BluePrinceRooms;
 using Il2Cpp;
 using Il2CppHutongGames.PlayMaker;
@@ -211,8 +212,8 @@ namespace BluePrinceExpansion.World
 
                 _onAccept = onAccept;
                 _onDecline = onDecline;
-                _hoveredBtn = 0;
-                ApplyButtonHoverVisuals(0);
+                _hoveredBtn = ExpansionInputService.IsControllerActive() ? 1 : 0;
+                ApplyButtonHoverVisuals(_hoveredBtn);
 
                 // 4. Acquire NativeBlueprintUi modal lock (freezes FPS, unlocks mouse, sets cursor & blocks Tab/Esc)
                 NativeBlueprintUi.SetModalCursorIndex(1);
@@ -346,20 +347,45 @@ namespace BluePrinceExpansion.World
             if (Time.frameCount == _openedFrame)
                 return;
 
-            // Escape or Right-Click cleanly declines (same as clicking NO)
-            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1))
+            // Escape, Right-Click, or Controller Back cleanly declines (same as clicking NO)
+            if (ExpansionInputService.IsUiCancelDown())
             {
                 ConfirmDecline();
                 return;
             }
 
+            // Controller / keyboard Left-Right navigation between YES (1) and NO (2)
+            Vector2Int nav = ExpansionInputService.GetNavigationPulse(includeKeyboardArrows: true);
+            if (nav.x != 0 || nav.y != 0)
+            {
+                int nextBtn = _hoveredBtn == 1 ? 2 : 1;
+                if (nav.x < 0) nextBtn = 1;
+                else if (nav.x > 0) nextBtn = 2;
+                if (nextBtn != _hoveredBtn)
+                {
+                    _hoveredBtn = nextBtn;
+                    ApplyButtonHoverVisuals(_hoveredBtn);
+                }
+            }
+
+            if (ExpansionInputService.IsUiConfirmOrKeyboardEnterDown())
+            {
+                int chosen = _hoveredBtn != 0 ? _hoveredBtn : 1;
+                if (chosen == 1) ConfirmAccept();
+                else ConfirmDecline();
+                return;
+            }
+
             // Raycast from UI OVERLAY CAM onto YES BUTTON / NO BUTTON BoxColliders
             int hitBtn = RaycastButtons();
-            if (hitBtn != _hoveredBtn)
+            if (ExpansionInputService.DidMouseMoveThisFrame() || hitBtn != 0)
             {
-                _hoveredBtn = hitBtn;
-                ApplyButtonHoverVisuals(hitBtn);
-                NativeBlueprintUi.SetModalCursorIndex(hitBtn != 0 ? 5 : 1);
+                if (hitBtn != _hoveredBtn && (hitBtn != 0 || !ExpansionInputService.IsControllerActive()))
+                {
+                    _hoveredBtn = hitBtn;
+                    ApplyButtonHoverVisuals(hitBtn);
+                    NativeBlueprintUi.SetModalCursorIndex(hitBtn != 0 ? 5 : 1);
+                }
             }
 
             if (hitBtn != 0 && Input.GetMouseButtonDown(0))

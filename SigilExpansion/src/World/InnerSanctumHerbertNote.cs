@@ -90,7 +90,7 @@ namespace BluePrinceExpansion.World
                 includeLetterheadOnPage1: true,
                 envelopeCoverText: "For Simon",
                 hideEnvelopeStamp: true,
-                preferredFontHint: "handwritten",
+                preferredFontHint: "herbert",
                 fontSizeScale: 0.96f);
 
         private void TrySpawnDoorNote()

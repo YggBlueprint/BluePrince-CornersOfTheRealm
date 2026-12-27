@@ -41,19 +41,24 @@ namespace BluePrinceFramework.Assets
         public string Name => "VanillaMeshProvider";
         public int Priority => -60;
 
+        private const float PendingLoadTimeoutSeconds = 15.0f;
+
         private sealed class PendingHandle
         {
             public string Key;
             public AsyncOperationHandle<AddressablesMeshData> Handle;
+            public float StartedAt;
         }
 
         private readonly List<PendingHandle> _pending = new List<PendingHandle>(16);
         private readonly HashSet<string> _pendingKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _requestedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, AddressablesMeshData> _loadedData =
             new Dictionary<string, AddressablesMeshData>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Dictionary<string, Mesh>> _assetMeshIndex =
             new Dictionary<string, Dictionary<string, Mesh>>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _failedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<string> _staleKeysScratch = new List<string>(16);
 
         private readonly Dictionary<int, ManagedVanillaMesh> _managedCache =
             new Dictionary<int, ManagedVanillaMesh>(128);
@@ -71,6 +76,27 @@ namespace BluePrinceFramework.Assets
         {
             _sharedMeshIndex = null;
             _sharedScanGridPtr = IntPtr.Zero;
+            _failedKeys.Clear();
+
+            // Scene reloads and vanilla terrain streaming can unload AddressablesMeshData objects
+            // (e.g. WEST SECTOR.asset / DRIVE SECTOR.asset). Prune dead Unity wrappers up front so
+            // subsequent RequestAsset / IsAssetReady calls cleanly re-request them.
+            if (_loadedData.Count > 0)
+            {
+                _staleKeysScratch.Clear();
+                foreach (var kv in _loadedData)
+                {
+                    if (kv.Value == null)
+                        _staleKeysScratch.Add(kv.Key);
+                }
+                for (int i = 0; i < _staleKeysScratch.Count; i++)
+                {
+                    string staleKey = _staleKeysScratch[i];
+                    _loadedData.Remove(staleKey);
+                    _assetMeshIndex.Remove(staleKey);
+                }
+                _staleKeysScratch.Clear();
+            }
         }
 
         public void OnUpdate()
@@ -86,6 +112,7 @@ namespace BluePrinceFramework.Assets
         {
             if (_pending.Count == 0) return;
 
+            float now = Time.unscaledTime;
             for (int i = _pending.Count - 1; i >= 0; i--)
             {
                 var entry = _pending[i];
@@ -99,7 +126,17 @@ namespace BluePrinceFramework.Assets
                     isDone = true;
                 }
 
-                if (!isDone) continue;
+                if (!isDone)
+                {
+                    if (now - entry.StartedAt >= PendingLoadTimeoutSeconds)
+                    {
+                        _pending.RemoveAt(i);
+                        _pendingKeys.Remove(entry.Key);
+                        _failedKeys.Add(entry.Key);
+                        FrameworkCore.LogWarning($"[VanillaMeshProvider] Timed out waiting for async Addressables load '{entry.Key}' after {PendingLoadTimeoutSeconds:F0}s.");
+                    }
+                    continue;
+                }
 
                 _pending.RemoveAt(i);
                 _pendingKeys.Remove(entry.Key);
@@ -136,6 +173,7 @@ namespace BluePrinceFramework.Assets
         {
             if (IsResidentKey(addressKey)) return;
             string key = addressKey.Trim();
+            _requestedKeys.Add(key);
 
             if (_loadedData.TryGetValue(key, out var existing))
             {
@@ -170,7 +208,7 @@ namespace BluePrinceFramework.Assets
                 }
 
                 _pendingKeys.Add(key);
-                _pending.Add(new PendingHandle { Key = key, Handle = handle });
+                _pending.Add(new PendingHandle { Key = key, Handle = handle, StartedAt = Time.unscaledTime });
             }
             catch (Exception ex)
             {
@@ -189,23 +227,51 @@ namespace BluePrinceFramework.Assets
         public bool IsAssetReady(string addressKey)
         {
             PollPending();
-            if (IsResidentKey(addressKey)) return true;
-            string key = addressKey.Trim();
-            if (_loadedData.TryGetValue(key, out var d) && d != null) return true;
-            if (_failedKeys.Contains(key)) return true;
-            return false;
+            return IsAssetReadyCore(addressKey);
         }
 
         public bool AreAssetsReady(IReadOnlyList<string> addressKeys)
         {
             PollPending();
             if (addressKeys == null || addressKeys.Count == 0) return true;
+            bool allReady = true;
             for (int i = 0; i < addressKeys.Count; i++)
             {
-                if (!IsAssetReady(addressKeys[i]))
-                    return false;
+                if (!IsAssetReadyCore(addressKeys[i]))
+                    allReady = false;
             }
-            return true;
+            return allReady;
+        }
+
+        private bool IsAssetReadyCore(string addressKey)
+        {
+            if (IsResidentKey(addressKey)) return true;
+            string key = addressKey.Trim();
+            if (_loadedData.TryGetValue(key, out var d))
+            {
+                if (d != null) return true;
+
+                // Native AddressablesMeshData was unloaded (scene reload or terrain streaming).
+                // Evict the dead wrapper and re-request immediately so waiting callers never deadlock.
+                _loadedData.Remove(key);
+                _assetMeshIndex.Remove(key);
+                RequestAsset(key);
+                if (_loadedData.TryGetValue(key, out var reloaded) && reloaded != null) return true;
+                return _failedKeys.Contains(key);
+            }
+
+            if (_failedKeys.Contains(key)) return true;
+            if (_pendingKeys.Contains(key)) return false;
+
+            if (_requestedKeys.Contains(key))
+            {
+                // Previously requested key was pruned after becoming stale — re-request automatically.
+                RequestAsset(key);
+                if (_loadedData.TryGetValue(key, out var reloaded) && reloaded != null) return true;
+                return _failedKeys.Contains(key);
+            }
+
+            return false;
         }
 
         public bool TryGetAddressablesData(string addressKey, out AddressablesMeshData data)
@@ -214,10 +280,15 @@ namespace BluePrinceFramework.Assets
             data = null;
             if (IsResidentKey(addressKey)) return false;
             string key = addressKey.Trim();
-            if (_loadedData.TryGetValue(key, out var d) && d != null)
+            if (_loadedData.TryGetValue(key, out var d))
             {
-                data = d;
-                return true;
+                if (d != null)
+                {
+                    data = d;
+                    return true;
+                }
+                _loadedData.Remove(key);
+                _assetMeshIndex.Remove(key);
             }
             return false;
         }
@@ -232,7 +303,12 @@ namespace BluePrinceFramework.Assets
             if (!IsResidentKey(addressKey))
             {
                 string key = addressKey.Trim();
-                if (_assetMeshIndex.TryGetValue(key, out var idx) &&
+                if (_loadedData.TryGetValue(key, out var loadedData) && loadedData == null)
+                {
+                    _loadedData.Remove(key);
+                    _assetMeshIndex.Remove(key);
+                }
+                else if (_assetMeshIndex.TryGetValue(key, out var idx) &&
                     idx.TryGetValue(want, out var found) &&
                     found != null)
                 {

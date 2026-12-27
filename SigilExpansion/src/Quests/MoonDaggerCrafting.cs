@@ -420,8 +420,8 @@ namespace BluePrinceExpansion.Quests
 
             if (!canDropThisMoon) return;
 
-            bool clickedMoon = false;
-            if (Input.GetMouseButtonDown(0) && _uiOverlayCam != null && _starFieldMoonCol != null)
+            bool clickedMoon = BluePrinceFramework.Interaction.ExpansionInputService.IsUiConfirmDown();
+            if (!clickedMoon && Input.GetMouseButtonDown(0) && _uiOverlayCam != null && _starFieldMoonCol != null)
             {
                 Ray uiRay = _uiOverlayCam.ScreenPointToRay(Input.mousePosition);
                 if (_starFieldMoonCol.Raycast(uiRay, out _, 100f))

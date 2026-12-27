@@ -277,7 +277,7 @@ namespace BluePrinceExpansion.Powers
                 TickLowerLeftSlideAnimation(show: true, dt);
 
                 if (Time.unscaledTime >= _lastTriggerCooldownAt &&
-                    (Input.GetKeyDown(KeyCode.E) || Input.GetMouseButtonDown(0)))
+                    (Input.GetKeyDown(KeyCode.E) || Input.GetMouseButtonDown(0) || BluePrinceFramework.Interaction.ExpansionInputService.IsWorldInteractDown()))
                 {
                     _lastTriggerCooldownAt = Time.unscaledTime + 0.5f;
                     WorldInteractionService.Instance.SuppressClicksForFrames(2);

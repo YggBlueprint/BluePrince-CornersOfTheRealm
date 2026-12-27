@@ -4,9 +4,12 @@ using System.IO;
 using System.Reflection;
 using System.Text.Json;
 using BluePrinceExpansion.World;
+using BluePrinceFramework.Interaction;
+using BluePrinceFramework.UI;
 using BluePrinceRooms;
 using HarmonyLib;
 using Il2Cpp;
+using Il2CppBluePrince.Inputs;
 using Il2CppHutongGames.PlayMaker;
 using Il2CppTMPro;
 using UnityEngine;
@@ -101,6 +104,7 @@ namespace BluePrinceExpansion
             public Transform ColliderTf;
             public Vector3 ColliderBasePos;
             public BoxCollider Collider;
+            public ControllerSelectable Selectable;
             public TMP_Text NameTmp;
             public TMP_Text PriceTmp;
             public Color BaseNameColor = Color.white;
@@ -125,6 +129,8 @@ namespace BluePrinceExpansion
             public Transform BookshopNoticeTf;
             public Vector3 BookshopNoticeBasePos;
             public readonly List<(Transform Tf, Vector3 BasePos)> KitchenBottomGroup = new List<(Transform, Vector3)>(8);
+            public ControllerSelector NativeSelector;
+            public bool NativeSelectorSearched;
             public bool Built;
         }
 
@@ -1154,6 +1160,8 @@ namespace BluePrinceExpansion
             {
                 if (state.SpecialRow.RowRoot.activeSelf != showSpecial)
                     state.SpecialRow.RowRoot.SetActive(showSpecial);
+                if (!showSpecial)
+                    BlueprintSelectorBridge.SetSelectableEnabled(state.SpecialRow.Selectable, false);
 
                 if (showSpecial)
                 {
@@ -1192,6 +1200,8 @@ namespace BluePrinceExpansion
             {
                 if (state.DiskRow.RowRoot.activeSelf != showDisk)
                     state.DiskRow.RowRoot.SetActive(showDisk);
+                if (!showDisk)
+                    BlueprintSelectorBridge.SetSelectableEnabled(state.DiskRow.Selectable, false);
 
                 if (showDisk)
                 {
@@ -1313,6 +1323,7 @@ namespace BluePrinceExpansion
             bool wantCollider = !soldOut || allowHoverWhenSoldOut;
             if (row.Collider != null && row.Collider.enabled != wantCollider)
                 row.Collider.enabled = wantCollider;
+            BlueprintSelectorBridge.SetSelectableEnabled(row.Selectable, wantCollider && row.RowRoot != null && row.RowRoot.activeSelf);
 
             if (soldOut)
             {
@@ -1336,20 +1347,55 @@ namespace BluePrinceExpansion
                 _uiOverlayCam = _uiOverlayRoot != null ? _uiOverlayRoot.GetComponent<Camera>() : null;
             if (_uiOverlayCam == null) return;
 
+            // Lazily wire custom shop rows into the vanilla shop menu's native ControllerSelector
+            if (state.NativeSelector == null && state.MenuGo != null)
+            {
+                if (!state.NativeSelectorSearched)
+                {
+                    state.NativeSelectorSearched = true;
+                    state.NativeSelector = state.MenuGo.GetComponentInChildren<ControllerSelector>(true)
+                                        ?? state.MenuGo.GetComponentInParent<ControllerSelector>();
+                }
+                if (state.NativeSelector == null && ControllerSelector.HasActive())
+                {
+                    var activeSel = ControllerSelector.CurrentActive;
+                    if (activeSel != null && activeSel.gameObject != null &&
+                        !string.Equals(activeSel.gameObject.name, ControllerFocusBlocker.BlockerObjectName, StringComparison.Ordinal))
+                        state.NativeSelector = activeSel;
+                }
+            }
+            if (state.NativeSelector != null)
+            {
+                if (state.SpecialRow != null && state.SpecialRow.Selectable == null && state.SpecialRow.Collider != null)
+                {
+                    state.SpecialRow.Selectable = BlueprintSelectorBridge.EnsureRegisteredOnSelector(
+                        state.NativeSelector, state.SpecialRow.Collider.gameObject, new Vector3(4.0f, 0.8f, 0.25f));
+                }
+                if (state.DiskRow != null && state.DiskRow.Selectable == null && state.DiskRow.Collider != null)
+                {
+                    state.DiskRow.Selectable = BlueprintSelectorBridge.EnsureRegisteredOnSelector(
+                        state.NativeSelector, state.DiskRow.Collider.gameObject, new Vector3(4.0f, 0.8f, 0.25f));
+                }
+            }
+
             var ray = _uiOverlayCam.ScreenPointToRay(Input.mousePosition);
             bool clicked = Time.unscaledTime >= _ignoreClicksUntil && Input.GetMouseButtonDown(0);
+            bool ctrlConfirm = Time.unscaledTime >= _ignoreClicksUntil && ExpansionInputService.IsUiConfirmDown();
 
             // 1. Check Special Upgrade Row
             bool specialHit = false;
             if (state.SpecialRow != null && state.SpecialRow.RowRoot != null && state.SpecialRow.RowRoot.activeSelf &&
                 state.SpecialRow.Collider != null && state.SpecialRow.Collider.enabled)
             {
-                specialHit = state.SpecialRow.Collider.Raycast(ray, out _, 60f);
+                BlueprintSelectorBridge.SetSelectableEnabled(state.SpecialRow.Selectable, true);
+                bool rayHit = state.SpecialRow.Collider.Raycast(ray, out _, 60f);
+                bool ctrlHit = BlueprintSelectorBridge.IsSelectedOn(state.NativeSelector, state.SpecialRow.Selectable);
+                specialHit = rayHit || ctrlHit;
                 bool prevHover = state.SpecialRow.Hovering;
                 SetRowHover(state.SpecialRow, specialHit);
                 if (state.SpecialRow.Hovering != prevHover)
                     OnSpecialRowHoverChanged(state, state.SpecialRow.Hovering);
-                if (specialHit && clicked && !state.SpecialRow.SoldOut)
+                if (((rayHit && clicked) || (ctrlHit && ctrlConfirm)) && !state.SpecialRow.SoldOut)
                 {
                     SetRowHover(state.SpecialRow, false);
                     OnSpecialRowHoverChanged(state, false);
@@ -1359,6 +1405,7 @@ namespace BluePrinceExpansion
             }
             else if (state.SpecialRow != null)
             {
+                BlueprintSelectorBridge.SetSelectableEnabled(state.SpecialRow.Selectable, false);
                 bool prevHover = state.SpecialRow.Hovering;
                 SetRowHover(state.SpecialRow, false);
                 if (prevHover)
@@ -1370,9 +1417,12 @@ namespace BluePrinceExpansion
             if (!specialHit && canBuyDisk && state.DiskRow != null && state.DiskRow.RowRoot != null &&
                 state.DiskRow.RowRoot.activeSelf && state.DiskRow.Collider != null && state.DiskRow.Collider.enabled)
             {
-                bool diskHit = state.DiskRow.Collider.Raycast(ray, out _, 60f);
+                BlueprintSelectorBridge.SetSelectableEnabled(state.DiskRow.Selectable, true);
+                bool rayHit = state.DiskRow.Collider.Raycast(ray, out _, 60f);
+                bool ctrlHit = BlueprintSelectorBridge.IsSelectedOn(state.NativeSelector, state.DiskRow.Selectable);
+                bool diskHit = rayHit || ctrlHit;
                 SetRowHover(state.DiskRow, diskHit);
-                if (diskHit && clicked)
+                if ((rayHit && clicked) || (ctrlHit && ctrlConfirm))
                 {
                     SetRowHover(state.DiskRow, false);
                     TryPurchaseDiskFromShop(state.Shop);
@@ -1380,6 +1430,7 @@ namespace BluePrinceExpansion
             }
             else if (state.DiskRow != null)
             {
+                BlueprintSelectorBridge.SetSelectableEnabled(state.DiskRow.Selectable, false);
                 SetRowHover(state.DiskRow, false);
             }
         }
@@ -1552,28 +1603,24 @@ namespace BluePrinceExpansion
                 return;
             }
 
-            // O(1) squared-distance gate before single-collider raycast (zero allocation!)
+            // O(1) squared-distance gate before forgiving aim check
             Vector3 camPos = _cachedMainCam.transform.position;
             Vector3 diskPos = _armoryDiskRoot.transform.position;
-            if ((camPos - diskPos).sqrMagnitude > 16f) // 4m max interact distance
+            if ((camPos - diskPos).sqrMagnitude > 20.25f) // 4.5m max interact distance (with sticky slack)
             {
                 SetArmoryDiskHover(false);
+                WorldHoverMagnet.ClearTarget("YellowShopUpgrades.ArmoryDisk");
                 return;
             }
 
-            var ray = new Ray(camPos, _cachedMainCam.transform.forward);
-            bool hit = _armoryDiskCollider.Raycast(ray, out var diskHit, 4.0f);
-            if (hit && diskHit.distance > 0.16f &&
-                Physics.Raycast(ray, out var solidHit, diskHit.distance - 0.10f, ~(1 << 2), QueryTriggerInteraction.Ignore))
-            {
-                if (solidHit.collider != null && !solidHit.collider.bounds.Contains(diskHit.point))
-                    hit = false;
-            }
+            bool hit = WorldHoverMagnet.IsAimingAtColliderWithGrace(
+                "YellowShopUpgrades.ArmoryDisk", _cachedMainCam, _armoryDiskCollider, 4.0f);
             SetArmoryDiskHover(hit);
 
-            if (hit && Time.unscaledTime >= _ignoreClicksUntil && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E)))
+            if (hit && Time.unscaledTime >= _ignoreClicksUntil && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E) || ExpansionInputService.IsWorldInteractDown()))
             {
                 SetArmoryDiskHover(false);
+                WorldHoverMagnet.ClearTarget("YellowShopUpgrades.ArmoryDisk");
                 TryPurchaseDiskFromShop(_currentShop);
             }
         }

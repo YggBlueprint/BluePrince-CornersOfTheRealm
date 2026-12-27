@@ -757,7 +757,8 @@ namespace BluePrinceExpansion.Orindia
 #endif
 
                 // Native world hover hand cursor when aiming at undrafted Blackprint doorways, Return arch, or chamber plaques
-                bool wantsImmediateHit = Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E) ||
+                bool worldInteractDown = BluePrinceFramework.Interaction.ExpansionInputService.IsWorldInteractDown();
+                bool wantsImmediateHit = Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E) || worldInteractDown ||
                                          Input.GetKeyDown(KeyCode.R) || Input.GetKeyDown(KeyCode.Q);
                 if (wantsImmediateHit || Time.unscaledTime >= _nextInteractRaycastTime)
                 {
@@ -775,8 +776,8 @@ namespace BluePrinceExpansion.Orindia
                         ? BluePrinceFramework.UI.CursorArbitrator.CursorInspectEye
                         : BluePrinceFramework.UI.CursorArbitrator.CursorWorldHand);
 
-                // Left-click crosshair interaction on doorways, return arch, or room lore plaques
-                if (Input.GetMouseButtonDown(0) && hitKind != InteractHitKind.None)
+                // Left-click or controller Interact crosshair interaction on doorways, return arch, or room lore plaques
+                if ((Input.GetMouseButtonDown(0) || worldInteractDown) && hitKind != InteractHitKind.None)
                 {
                     NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
                     if (hitKind == InteractHitKind.ReturnArch)
@@ -796,8 +797,8 @@ namespace BluePrinceExpansion.Orindia
                     }
                 }
 
-                // Silent keyboard fallbacks inside Orindian Castle
-                if (Input.GetKeyDown(KeyCode.E))
+                // Silent keyboard/controller proximity fallback inside Orindian Castle
+                if (Input.GetKeyDown(KeyCode.E) || worldInteractDown)
                 {
                     if (hitKind == InteractHitKind.Door)
                     {

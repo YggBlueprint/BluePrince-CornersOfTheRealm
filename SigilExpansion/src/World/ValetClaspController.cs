@@ -369,7 +369,7 @@ namespace BluePrinceExpansion.World
 
             NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, true);
 
-            if (!Input.GetMouseButtonDown(0) && !Input.GetKeyDown(KeyCode.E))
+            if (!Input.GetMouseButtonDown(0) && !Input.GetKeyDown(KeyCode.E) && !BluePrinceFramework.Interaction.ExpansionInputService.IsWorldInteractDown())
                 return;
 
             NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);

@@ -111,7 +111,7 @@ namespace BluePrinceExpansion.World
                 includeLetterheadOnPage1: true,
                 envelopeCoverText: "For Simon",
                 hideEnvelopeStamp: true,
-                preferredFontHint: "handwritten",
+                preferredFontHint: "herbert",
                 fontSizeScale: 0.94f);
 
         private void TrySpawnTunnelLetter()

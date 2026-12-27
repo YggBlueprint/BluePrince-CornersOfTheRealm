@@ -1148,11 +1148,17 @@ namespace BluePrinceExpansion.World
                 (p.x >= 84.0f && p.z >= -45.0f && p.z <= 55.0f) ||
                 (p.x >= 78.5f && p.z >= -45.0f && p.z <= 16.0f));
             bool inGardens = !inManorInterior && (p.y > -3.5f) && (p.z >= 18.0f && p.z <= 125.0f && p.x >= 5.0f && p.x <= 86.0f);
-            // Extend South Front Grounds Y cutoff to -12.5f (staggered 2.5m below wantsCliffVista's -10.0f and safely
-            // below the Grounds Cliff Elevator stairs/landing at Y=-3.5..-8.0) so ONLY FROM HOUSE / ONLY FROM GATE
-            // never toggle mid-staircase alongside vanilla's Y=-3.5/-4.4 streaming & cull triggers.
+            var terrainRoot = ExpansionSceneCache.GetTerrainRoot();
+            bool terrainActive = terrainRoot != null && terrainRoot.activeSelf;
+
+            // Extend South Front Grounds Y cutoff to -12.5f ONLY while vanilla keeps /TERRAIN active (Grounds Cliff
+            // Elevator stairs/landing at Y=-3.5..-8.0) so ONLY FROM HOUSE / ONLY FROM GATE never toggle mid-staircase,
+            // while never churning /TERRAIN children once vanilla's underground entrance cull boxes disable /TERRAIN.
+            bool inSurfaceFrontGrounds = p.y > -3.5f && p.x >= -15.0f && p.x <= 78.5f && p.z >= -55.0f && p.z < 9.8f;
+            bool inSubsurfaceCliffStairs = terrainActive && p.y > -12.5f && p.y <= -3.5f && p.x >= -15.0f && p.x <= 78.5f && p.z >= -55.0f && p.z < 9.8f;
             bool nearFrontGroundsOrGarden = !inManorInterior && !inEastGroundsOrCampsite && (
-                (p.y > -12.5f && p.x >= -15.0f && p.x <= 78.5f && p.z >= -55.0f && p.z < 9.8f) ||
+                inSurfaceFrontGrounds ||
+                inSubsurfaceCliffStairs ||
                 (p.y > -4.5f && p.x >= 59.8f && p.x <= 78.5f && p.z >= -18.0f && p.z <= 112.0f) ||
                 (p.y > -4.5f && p.x >= 8.0f && p.x <= 78.5f && p.z >= 99.8f && p.z <= 122.0f));
             bool inEastApproachOrGardens = inGardens || nearFrontGroundsOrGarden;
@@ -1324,16 +1330,25 @@ namespace BluePrinceExpansion.World
             bool inManorInterior = IsInsideManorInterior(p) || _insideEastSecretGarden;
             bool inAntechamberNorthDoor = p.y > -3.5f && p.z >= 96.0f && p.z <= 100.0f && p.x >= 30.0f && p.x <= 40.0f;
             bool inManorEastOrNorthView = inManorInterior && !suppressCliffForRank8Sg && (p.x >= 40.0f || p.z >= 80.0f);
-            // Extend South Front Grounds Y cutoff to -10.0f (staggered 2.5m above nearFrontGroundsOrGarden's -12.5f
-            // and well below the Grounds Cliff Elevator stairs/landing at Y=-3.5..-8.0) so _COURT CLIFF never toggles
+            var terrainRoot = ExpansionSceneCache.GetTerrainRoot();
+            bool terrainActive = terrainRoot != null && terrainRoot.activeSelf;
+
+            // Extend South Front Grounds Y cutoff to -10.0f ONLY while vanilla already keeps /TERRAIN active
+            // (Grounds Cliff Elevator stairs/landing at Y=-3.5..-8.0, Z[-36..-21]) so _COURT CLIFF never toggles
             // on the exact Y=-3.5 step where vanilla's Trigger Reservoir / Trigger Basement fire.
-            bool wantsCliffVista = !_playerInOrindianRuins && !suppressCliffForRank8Sg && (
-                (p.y > -3.5f && (
-                    (p.z >= 99.8f && p.x >= 6.0f && p.x <= 72.5f) ||
-                    inAntechamberNorthDoor ||
-                    inManorEastOrNorthView ||
-                    (!inManorInterior && p.z >= -18.0f && p.z <= 112.0f && p.x >= 59.8f && p.x <= 76.0f))) ||
-                (!inManorInterior && p.y > -10.0f && p.z >= -48.0f && p.z < 9.8f && p.x >= 10.0f && p.x <= 76.0f));
+            // Once vanilla's underground entrance cull boxes (`OFF box clif to basement`, Fountain `OFF Box (2)`,
+            // or Foundation `EXITING THE HOUSE from below`) deactivate /TERRAIN, never force /TERRAIN back ON below
+            // Y=-3.5 — South Basement (X[19..67], Y[-13.7..-2.9], Z[-20.7..9.8]) directly overlaps this X/Z envelope!
+            bool wantsSurfaceCliffVista = p.y > -3.5f && (
+                (p.z >= 99.8f && p.x >= 6.0f && p.x <= 72.5f) ||
+                inAntechamberNorthDoor ||
+                inManorEastOrNorthView ||
+                (!inManorInterior && p.z >= -18.0f && p.z <= 112.0f && p.x >= 59.8f && p.x <= 76.0f) ||
+                (!inManorInterior && p.z >= -48.0f && p.z < 9.8f && p.x >= 10.0f && p.x <= 76.0f));
+            bool wantsSubsurfaceCliffStairsVista = terrainActive && !inManorInterior &&
+                p.y > -10.0f && p.y <= -3.5f && p.z >= -48.0f && p.z < 9.8f && p.x >= 10.0f && p.x <= 76.0f;
+            bool wantsCliffVista = !_playerInOrindianRuins && !suppressCliffForRank8Sg &&
+                (wantsSurfaceCliffVista || wantsSubsurfaceCliffStairsVista);
 
             // Occluded-Only Side-Sector Culling: keep WEST SECTOR & _NORTH EAST SECTOR active on open South Front Driveway
             // and inside Manor rooms (never hide west/north-east sectors when a player may look through other windows)
@@ -1356,8 +1371,7 @@ namespace BluePrinceExpansion.World
             {
                 _forcingCliffVista = true;
 
-                var terrainRoot = ExpansionSceneCache.GetTerrainRoot();
-                if ((!inManorInterior || inAntechamberNorthDoor) && terrainRoot != null && !terrainRoot.activeSelf)
+                if (wantsSurfaceCliffVista && (!inManorInterior || inAntechamberNorthDoor) && terrainRoot != null && !terrainRoot.activeSelf)
                     terrainRoot.SetActive(true);
 
                 if (_courtCliffGo != null && !_courtCliffGo.activeSelf)
@@ -1555,6 +1569,7 @@ namespace BluePrinceExpansion.World
 
             sb.Append("HouseColliderCalibrated=").Append(inst._calCullGridHouse).Append(';');
             sb.Append("HouseColliderState=").Append(inst._houseColliderFsm != null ? (inst._houseColliderFsm.ActiveStateName ?? "?") : "Null").Append(';');
+            AppendActive(sb, "TERRAIN", ExpansionSceneCache.GetTerrainRoot());
             AppendActive(sb, "NonEntrance", inst._nonEntranceGo);
             AppendActive(sb, "ESideFacade", inst._eSideFacadeGo);
             AppendActive(sb, "ESideFacadeRank9", inst._eastFacadeRank9Go);

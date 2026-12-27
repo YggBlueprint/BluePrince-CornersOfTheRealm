@@ -36,7 +36,13 @@ namespace BluePrinceExpansion.World
 
         private static void EnsureVanillaAssetsRequested()
         {
-            if (_vanillaAssetsRequested) return;
+            if (_vanillaAssetsRequested)
+            {
+                // Re-request any assets whose native AddressablesMeshData was unloaded on a subsequent day/reload
+                if (!_vanillaPacksBuilt && _vanillaRequiredAssets != null)
+                    VanillaMeshProvider.Instance.RequestAssets(_vanillaRequiredAssets);
+                return;
+            }
             _vanillaAssetsRequested = true;
 
             var asm = Assembly.GetExecutingAssembly();
@@ -67,6 +73,7 @@ namespace BluePrinceExpansion.World
 
         private static bool AreReddingtonVanillaAssetsReady()
         {
+            if (_vanillaPacksBuilt) return true;
             EnsureVanillaAssetsRequested();
             return VanillaMeshProvider.Instance.AreAssetsReady(_vanillaRequiredAssets);
         }

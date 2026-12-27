@@ -414,8 +414,8 @@ namespace BluePrinceExpansion.Orindia
                 // Show native 3-HAND hover cursor strictly when crosshair actually hits an unlit brazier
                 NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, aimedBrazier >= 0);
 
-                // Left-click or [E]/[B] strictly while aiming at an unlit brazier
-                if (aimedBrazier >= 0 && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.B)))
+                // Left-click, [E]/[B], or controller Interact strictly while aiming at an unlit brazier
+                if (aimedBrazier >= 0 && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.B) || BluePrinceFramework.Interaction.ExpansionInputService.IsWorldInteractDown()))
                 {
                     SnuffAndBlackenBrazier(aimedBrazier);
                     NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);

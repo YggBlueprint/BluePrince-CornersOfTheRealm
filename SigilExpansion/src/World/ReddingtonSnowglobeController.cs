@@ -244,24 +244,22 @@ namespace BluePrinceExpansion.World
             var cam = _cachedMainCam;
             if (cam == null) return;
 
-            if ((cam.transform.position - _propGo.transform.position).sqrMagnitude > 20.25f)
+            if ((cam.transform.position - _propGo.transform.position).sqrMagnitude > 22.5f)
             {
                 NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
                 return;
             }
 
-            bool hitGlobe = false;
-            if (Physics.Raycast(cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f)), out var hit, 4.2f, 1 << 10, QueryTriggerInteraction.Collide))
-            {
-                if (hit.collider == _propCollider)
-                    hitGlobe = true;
-            }
+            bool hitGlobe = BluePrinceFramework.Interaction.WorldHoverMagnet.IsAimingAtColliderWithGrace(
+                HoverCursorKey, cam, _propCollider, 4.2f);
 
             NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, hitGlobe, cursorIndex: 3);
 
-            if (hitGlobe && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E)))
+            if (hitGlobe && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E) || BluePrinceFramework.Interaction.ExpansionInputService.IsWorldInteractDown()))
             {
                 NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
                 OpenColorPickerModal();
             }
         }

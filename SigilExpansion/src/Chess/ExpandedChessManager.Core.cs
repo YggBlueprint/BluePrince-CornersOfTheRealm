@@ -275,6 +275,7 @@ namespace BluePrinceExpansion.Chess
             // Rebuild scanned room caches cleanly on next tick without re-triggering fail banners
             _instance._seenDraftedRoomIds.Clear();
             _instance._seenSafeRubyRoomIds.Clear();
+            _instance.ResetSafeRubyAnchorCaches();
             _instance._manorGridCells.Clear();
             _instance._lastScannedPoolChildCount = -1;
             _instance._lastScannedInstantiatedCount = -1;

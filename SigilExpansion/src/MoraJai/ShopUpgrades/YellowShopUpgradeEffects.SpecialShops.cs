@@ -213,27 +213,23 @@ namespace BluePrinceExpansion
                 return;
             }
 
-            // O(1) squared-distance gate before single-collider raycast (zero allocation!)
+            // O(1) squared-distance gate before forgiving aim check
             Vector3 camPos = _cachedMainCam.transform.position;
             Vector3 parcelPos = _souvenirParcelRoot.transform.position;
-            if ((camPos - parcelPos).sqrMagnitude > 16f)
+            if ((camPos - parcelPos).sqrMagnitude > 18.5f)
             {
                 SetSouvenirParcelHover(false);
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget("YellowShopUpgrades.SouvenirParcel");
                 return;
             }
 
-            var ray = new Ray(camPos, _cachedMainCam.transform.forward);
-            bool hit = _souvenirParcelCollider.Raycast(ray, out var parcelHit, 3.6f);
-            if (hit && parcelHit.distance > 0.16f &&
-                Physics.Raycast(ray, out var solidHit, parcelHit.distance - 0.10f, ~(1 << 2 | 1 << 10), QueryTriggerInteraction.Ignore))
-            {
-                if (solidHit.collider != null && !solidHit.collider.bounds.Contains(parcelHit.point))
-                    hit = false;
-            }
+            bool hit = BluePrinceFramework.Interaction.WorldHoverMagnet.IsAimingAtColliderWithGrace(
+                "YellowShopUpgrades.SouvenirParcel", _cachedMainCam, _souvenirParcelCollider, 3.6f);
             SetSouvenirParcelHover(hit);
 
-            if (hit && Time.unscaledTime >= _ignoreClicksUntil && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E)))
+            if (hit && Time.unscaledTime >= _ignoreClicksUntil && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E) || BluePrinceFramework.Interaction.ExpansionInputService.IsWorldInteractDown()))
             {
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget("YellowShopUpgrades.SouvenirParcel");
                 OpenEntranceSouvenirParcel();
             }
         }
@@ -1430,25 +1426,22 @@ namespace BluePrinceExpansion
             }
 
             Vector3 delta = _forbiddenTomeRoot.transform.position - cam.transform.position;
-            if (delta.sqrMagnitude > 4.6f * 4.6f)
+            if (delta.sqrMagnitude > 5.0f * 5.0f)
             {
                 SetForbiddenTomeHover(false);
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(ForbiddenTomeHoverKey);
                 return;
             }
 
-            Ray centerRay = new Ray(cam.transform.position, cam.transform.forward);
-            bool hit = _forbiddenTomeCollider.Raycast(centerRay, out var tomeHit, 4.5f);
-            if (hit && tomeHit.distance > 0.16f &&
-                Physics.Raycast(centerRay, out var solidHit, tomeHit.distance - 0.10f, ~(1 << 2), QueryTriggerInteraction.Ignore))
-            {
-                if (solidHit.collider != null && solidHit.collider != _forbiddenTomeCollider &&
-                    !solidHit.collider.bounds.Contains(tomeHit.point))
-                    hit = false;
-            }
+            bool hit = BluePrinceFramework.Interaction.WorldHoverMagnet.IsAimingAtColliderWithGrace(
+                ForbiddenTomeHoverKey, cam, _forbiddenTomeCollider, 4.5f);
             SetForbiddenTomeHover(hit);
 
-            if (hit && Input.GetMouseButtonDown(0))
+            if (hit && (Input.GetMouseButtonDown(0) || BluePrinceFramework.Interaction.ExpansionInputService.IsWorldInteractDown()))
+            {
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(ForbiddenTomeHoverKey);
                 InteractForbiddenTome();
+            }
         }
 
         private void SetForbiddenTomeHover(bool hovering)

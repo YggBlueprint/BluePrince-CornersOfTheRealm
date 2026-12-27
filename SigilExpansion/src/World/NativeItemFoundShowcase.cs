@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using BluePrinceFramework.Interaction;
+using BluePrinceFramework.UI;
 using Il2Cpp;
 using Il2CppHutongGames.PlayMaker;
 using Il2CppTMPro;
@@ -212,6 +214,7 @@ namespace BluePrinceExpansion.World
 
                 _rigRoot.SetActive(true);
                 NativeBlueprintUi.SetVanillaMenuLock(MenuLockOwnerKey, true, blockEscape: true, blockTab: true);
+                ControllerFocusBlocker.SetBlocked(MenuLockOwnerKey, true);
                 FreezePlayerForShowcase();
                 if (playAudio)
                     PlayPickupAudio(isFirstDiscovery);
@@ -285,7 +288,9 @@ namespace BluePrinceExpansion.World
                     Input.GetKeyDown(KeyCode.Space) ||
                     Input.GetKeyDown(KeyCode.E) ||
                     Input.GetKeyDown(KeyCode.Escape) ||
-                    Input.GetKeyDown(KeyCode.Return));
+                    Input.GetKeyDown(KeyCode.Return) ||
+                    ExpansionInputService.IsUiConfirmDown() ||
+                    ExpansionInputService.IsUiCancelDown());
 
                 if (userDismiss || _elapsed >= _autoDismissTime)
                 {
@@ -334,6 +339,7 @@ namespace BluePrinceExpansion.World
                 _rigRoot.SetActive(false);
 
             NativeBlueprintUi.SetVanillaMenuLock(MenuLockOwnerKey, false);
+            ControllerFocusBlocker.SetBlocked(MenuLockOwnerKey, false);
 
             if (_fpsFrozenByUs)
             {

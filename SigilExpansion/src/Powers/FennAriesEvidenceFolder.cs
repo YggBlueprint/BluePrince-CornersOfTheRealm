@@ -126,6 +126,7 @@ namespace BluePrinceExpansion
         private bool _storedIsOrindianBlackprint;
         private bool[] _storedPrefabDoors;
         private bool[] _storedPrefabWindows;
+        private bool[] _storedPrefabEntryDoors;
         private string _retrievedRoomName = "";
         private int _retrievedRoomInstanceId;
         private int _retrievedRoomCol = -1;
@@ -166,6 +167,7 @@ namespace BluePrinceExpansion
         private bool _pendingProducedStandalone;
         private bool[] _pendingProducedDoors;
         private bool[] _pendingProducedWindows;
+        private bool[] _pendingProducedEntryDoors;
         private float _pendingProducedDeadline;
         private int _pendingSettleRoomId;
         private float _pendingSettleReadyAt;
@@ -346,7 +348,7 @@ namespace BluePrinceExpansion
                 _storedGemCost = efsm?.FsmVariables.FindFsmInt("GEM COST")?.Value ?? 0;
                 _storedCardTexture = ResolveCardTextureForEngine(engineGo, draftSlot: 0);
                 _storedIsOrindianBlackprint = (engineGo.name ?? "").IndexOf("ORINDIAN", StringComparison.OrdinalIgnoreCase) >= 0;
-                InspectEngineWalls(_storedEngine, out _storedPrefabDoors, out _storedPrefabWindows);
+                InspectEngineWalls(_storedEngine, out _storedPrefabDoors, out _storedPrefabWindows, out _storedPrefabEntryDoors);
 
                 if (_usesRemainingToday <= 0) _usesRemainingToday = 1;
                 _retrievedRoomName = "";
@@ -419,7 +421,7 @@ namespace BluePrinceExpansion
                 string displayName = engineFsm?.FsmVariables.FindFsmString("ROOM NAME")?.Value;
                 if (string.IsNullOrEmpty(displayName)) displayName = engineGo.name;
 
-                InspectEngineWalls(engineGo, out var doors, out var windows);
+                InspectEngineWalls(engineGo, out var doors, out var windows, out var entryDoors);
                 if (!TryFindValidRotationForWalls(
                     doors,
                     windows,
@@ -431,7 +433,8 @@ namespace BluePrinceExpansion
                     out int targetRank,
                     out bool standalone,
                     out string blockReason,
-                    allowInteriorWindows: true))
+                    allowInteriorWindows: true,
+                    entryDoors: entryDoors))
                 {
                     return $"ERROR: {blockReason} (Try drafting from Entrance Hall N Door or an interior threshold.)";
                 }
@@ -494,6 +497,7 @@ namespace BluePrinceExpansion
                 _pendingProducedStandalone = standalone;
                 _pendingProducedDoors = doors;
                 _pendingProducedWindows = windows;
+                _pendingProducedEntryDoors = entryDoors;
                 _pendingProducedDeadline = Time.unscaledTime + 30.0f;
                 _pendingSettleRoomId = 0;
                 _pendingSettleReadyAt = 0f;
@@ -629,6 +633,7 @@ namespace BluePrinceExpansion
             _storedIsOrindianBlackprint = false;
             _storedPrefabDoors = null;
             _storedPrefabWindows = null;
+            _storedPrefabEntryDoors = null;
             _retrievedRoomName = "";
             _retrievedRoomInstanceId = 0;
             _retrievedRoomCol = -1;
@@ -1399,85 +1404,116 @@ namespace BluePrinceExpansion
         }
 
         /// <summary>
-        /// Reads the Room Prefab's base (0° rotation) N/E/S/W doorway & window layout from its
-        /// Il2Cpp.Room component (falling back to _GAMEPLAY/_DOORS active children).
+        /// Reads the Room Prefab's base (0° rotation) N/E/S/W doorway, window, and enterable-entry layout.
+        /// <paramref name="entryDoors"/> intersects <paramref name="doors"/> with the engine's vanilla
+        /// <c>RotatorTarget</c> (and excludes known sealed/blocked North doors on spawn like Mechanarium
+        /// and Secret Passage) so rooms whose <c>Room.Wall*</c> marks a solid dead-end wall, closed gate,
+        /// or sealed inner drum as <c>WallType.Door</c> (Boiler Room, Closed Exhibit, The Foundation,
+        /// Rotunda, Mechanarium, Tunnel, Room 8, Secret Passage) are never placed un-enterable.
         /// </summary>
-        private static void InspectEngineWalls(GameObject engineGo, out bool[] doors, out bool[] windows)
+        private static void InspectEngineWalls(
+            GameObject engineGo,
+            out bool[] doors,
+            out bool[] windows,
+            out bool[] entryDoors)
         {
             doors = new bool[4];
             windows = new bool[4];
+            entryDoors = new bool[4];
             if (engineGo == null) return;
 
             var efsm = engineGo.GetComponent<PlayMakerFSM>();
             GameObject prefab = efsm?.FsmVariables.FindFsmGameObject("Room Prefab")?.Value;
 
+            bool foundDoors = false;
             if (prefab != null)
             {
                 var roomComp = prefab.GetComponent<Room>();
                 if (roomComp != null)
                 {
                     WallType[] wt = { roomComp.WallNorth, roomComp.WallEast, roomComp.WallSouth, roomComp.WallWest };
-                    bool anyDoor = false;
                     for (int i = 0; i < 4; i++)
                     {
                         doors[i] = wt[i] == WallType.Door;
                         windows[i] = wt[i] == WallType.Window;
-                        if (doors[i]) anyDoor = true;
+                        if (doors[i]) foundDoors = true;
                     }
-                    if (anyDoor) return;
                 }
 
-                var doorsT = prefab.transform.Find("_GAMEPLAY/_DOORS");
-                if (doorsT != null)
+                if (!foundDoors)
                 {
-                    string[] names = { "N Door", "E Door", "S Door", "W Door" };
-                    bool anyDoor = false;
-                    for (int i = 0; i < 4; i++)
+                    var doorsT = FennAriesWindowTape.FindGameplayChild(prefab.transform, "_DOORS");
+                    if (doorsT != null)
                     {
-                        var d = doorsT.Find(names[i]);
-                        if (d != null && d.gameObject.activeSelf)
+                        string[] names = { "N Door", "E Door", "S Door", "W Door" };
+                        for (int i = 0; i < 4; i++)
                         {
-                            doors[i] = true;
-                            anyDoor = true;
+                            var d = doorsT.Find(names[i]);
+                            if (d != null && d.gameObject.activeSelf)
+                            {
+                                doors[i] = true;
+                                foundDoors = true;
+                            }
                         }
                     }
-                    if (anyDoor) return;
                 }
             }
 
-            // Fallback from RotatorTarget name if prefab metadata wasn't loaded
+            // Determine vanilla RotatorTarget allowed entry sides
             var rotTarget = efsm?.FsmVariables.FindFsmGameObject("RotatorTarget")?.Value;
             string rtName = rotTarget != null ? (rotTarget.name ?? "").ToLowerInvariant() : "";
+            bool[] rotAllowed = null;
             if (rtName.Contains("4") || rtName.Contains("four"))
-            {
-                doors[0] = doors[1] = doors[2] = doors[3] = true;
-            }
+                rotAllowed = new[] { true, true, true, true };
             else if (rtName.Contains("straight"))
-            {
-                doors[0] = doors[2] = true;
-            }
+                rotAllowed = new[] { true, false, true, false };
             else if (rtName.Contains("dead"))
-            {
-                doors[2] = true;
-            }
+                rotAllowed = new[] { false, false, true, false };
             else if (rtName.Contains("t ") || rtName.StartsWith("t"))
-            {
-                doors[1] = doors[2] = doors[3] = true;
-            }
+                rotAllowed = new[] { false, true, true, true };
             else if (rtName.Contains("l ") || rtName.Contains("corner"))
+                rotAllowed = new[] { false, false, true, true };
+
+            if (!foundDoors)
             {
-                doors[2] = doors[3] = true;
+                if (rotAllowed != null)
+                {
+                    for (int i = 0; i < 4; i++) doors[i] = rotAllowed[i];
+                }
+                else
+                {
+                    // Conservative safe default: base entry door on South
+                    doors[2] = true;
+                }
             }
-            else
+
+            // Compute enterable entry sides by intersecting prefab doors with RotatorTarget
+            bool anyEntry = false;
+            for (int i = 0; i < 4; i++)
             {
-                // Conservative safe default: base entry door on South
-                doors[2] = true;
+                entryDoors[i] = doors[i] && (rotAllowed == null || rotAllowed[i]);
+                if (entryDoors[i]) anyEntry = true;
+            }
+            if (!anyEntry)
+            {
+                for (int i = 0; i < 4; i++) entryDoors[i] = doors[i];
+            }
+
+            // Straight-rotator rooms whose North side starts blocked on spawn (Mechanarium's N DeadEnd
+            // when Gear Rooms == 0; Secret Passage's closed Bookshelf Door) must enter from South.
+            string normEng = NormalizeKey(engineGo.name);
+            if (normEng == "MECHANARIUM" || normEng == "SECRETPASSAGE")
+            {
+                entryDoors[0] = false;
+                entryDoors[1] = false;
+                entryDoors[2] = true;
+                entryDoors[3] = false;
             }
         }
 
         /// <summary>
         /// Evaluates whether the impounded room can be safely placed at the current doorway.
-        /// Guarantees that the chosen rotation puts an actual WallType.Door facing back toward the
+        /// Guarantees that the chosen rotation puts an actual enterable doorway facing back toward the
         /// player (entryWorldSide) AND avoids pointing any doorway off the 5x9 manor perimeter.
         /// </summary>
         private bool TryFindValidPlacementRotation(
@@ -1502,8 +1538,8 @@ namespace BluePrinceExpansion
                 return false;
             }
 
-            if (_storedPrefabDoors == null)
-                InspectEngineWalls(_storedEngine, out _storedPrefabDoors, out _storedPrefabWindows);
+            if (_storedPrefabDoors == null || _storedPrefabEntryDoors == null)
+                InspectEngineWalls(_storedEngine, out _storedPrefabDoors, out _storedPrefabWindows, out _storedPrefabEntryDoors);
 
             return TryFindValidRotationForWalls(
                 _storedPrefabDoors,
@@ -1515,7 +1551,8 @@ namespace BluePrinceExpansion
                 out targetCol,
                 out targetRank,
                 out standalone,
-                out blockReason);
+                out blockReason,
+                entryDoors: _storedPrefabEntryDoors);
         }
 
         private bool TryFindValidRotationForWalls(
@@ -1530,7 +1567,8 @@ namespace BluePrinceExpansion
             out bool standalone,
             out string blockReason,
             bool allowInteriorWindows = true,
-            bool allowOffEdgeDoors = true)
+            bool allowOffEdgeDoors = true,
+            bool[] entryDoors = null)
         {
             bestRotSteps = 0;
             validCount = 0;
@@ -1655,9 +1693,10 @@ namespace BluePrinceExpansion
             {
                 int rot = candidateOrder[c];
 
-                // HARD CHECK 1: Entry side facing back toward the player MUST be a Door!
+                // HARD CHECK 1: Entry side facing back toward the player MUST be an open enterable doorway!
+                bool[] validEntries = entryDoors ?? prefabDoors;
                 int localEntry = (entryWorldSide - rot + 4) % 4;
-                if (!prefabDoors[localEntry])
+                if (!validEntries[localEntry])
                     continue;
 
                 // Count doorways opening off the outer 5x9 estate edge.
@@ -1977,7 +2016,7 @@ namespace BluePrinceExpansion
             _storedRoomName = string.IsNullOrEmpty(choice.RoomName) ? choice.Engine.name : choice.RoomName;
             _storedGemCost = choice.GemCost;
             _storedCardTexture = ResolveCardTextureForEngine(choice.Engine, choice.SlotIndex);
-            InspectEngineWalls(_storedEngine, out _storedPrefabDoors, out _storedPrefabWindows);
+            InspectEngineWalls(_storedEngine, out _storedPrefabDoors, out _storedPrefabWindows, out _storedPrefabEntryDoors);
             _confiscatedSessionId = _draftSessionId;
             _exhibitedInCurrentDraft = false;
 
@@ -2082,8 +2121,8 @@ namespace BluePrinceExpansion
                             int gc = efsm?.FsmVariables.FindFsmInt("GEM COST")?.Value ?? 0;
                             if (slot == 1 && gc > 0) continue;
 
-                            InspectEngineWalls(go, out var cDoors, out var cWins);
-                            if (TryFindValidRotationForWalls(cDoors, cWins, go.name, out int rSteps, out int vCount, out int cSteps, out _, out _, out _, out _, allowInteriorWindows: true))
+                            InspectEngineWalls(go, out var cDoors, out var cWins, out var cEntries);
+                            if (TryFindValidRotationForWalls(cDoors, cWins, go.name, out int rSteps, out int vCount, out int cSteps, out _, out _, out _, out _, allowInteriorWindows: true, entryDoors: cEntries))
                             {
                                 candidate = go;
                                 chosenRotSteps = rSteps;
@@ -2114,8 +2153,8 @@ namespace BluePrinceExpansion
                                 catch { picked = null; }
 
                                 if (picked == null || excluded.Contains(picked.Pointer)) continue;
-                                InspectEngineWalls(picked, out var cDoors, out var cWins);
-                                if (TryFindValidRotationForWalls(cDoors, cWins, picked.name, out int rSteps, out int vCount, out int cSteps, out _, out _, out _, out _, allowInteriorWindows: false, allowOffEdgeDoors: false))
+                                InspectEngineWalls(picked, out var cDoors, out var cWins, out var cEntries);
+                                if (TryFindValidRotationForWalls(cDoors, cWins, picked.name, out int rSteps, out int vCount, out int cSteps, out _, out _, out _, out _, allowInteriorWindows: false, allowOffEdgeDoors: false, entryDoors: cEntries))
                                 {
                                     candidate = picked;
                                     chosenRotSteps = rSteps;
@@ -2151,8 +2190,8 @@ namespace BluePrinceExpansion
                                     int gc = efsm?.FsmVariables.FindFsmInt("GEM COST")?.Value ?? 0;
                                     if (slot == 1 && gc > 0) continue;
 
-                                    InspectEngineWalls(go, out var cDoors, out var cWins);
-                                    if (TryFindValidRotationForWalls(cDoors, cWins, go.name, out int rSteps, out int vCount, out int cSteps, out _, out _, out _, out _, allowInteriorWindows: false, allowOffEdgeDoors: false))
+                                    InspectEngineWalls(go, out var cDoors, out var cWins, out var cEntries);
+                                    if (TryFindValidRotationForWalls(cDoors, cWins, go.name, out int rSteps, out int vCount, out int cSteps, out _, out _, out _, out _, allowInteriorWindows: false, allowOffEdgeDoors: false, entryDoors: cEntries))
                                     {
                                         candidate = go;
                                         chosenRotSteps = rSteps;
@@ -2208,8 +2247,8 @@ namespace BluePrinceExpansion
             // Ensure rooms that lack native E/W/S map textures (e.g. Veranda, Greenhouse, Outer Rooms)
             // have crisp 90°/180°/270°-rotated textures populated on the Room Engine so both PLAN<slot> - MAP
             // and Map Tile <N>'s TextureCompare render the exact horizontal/rotated orientation on the Blueprint Map!
-            InspectEngineWalls(engineGo, out var engDoors, out var engWindows);
-            EnsureDirectionalTexturesForEngine(engineFsm, engDoors, engWindows);
+            InspectEngineWalls(engineGo, out var engDoors, out var engWindows, out _);
+            EnsureDirectionalTexturesForEngine(engineFsm, engDoors);
 
             // Populate all 3 Dancer/Rotator slots (a, b, c) from validated orientations so rotating never
             // cycles back onto stale textures/angles from whichever room previously occupied this draft slot.
@@ -2337,27 +2376,45 @@ namespace BluePrinceExpansion
             string mapDirKey = DirectionKeys[normRot];
             string draftDirKey = DirectionKeys[draftRelSteps];
 
-            mapTex = engineFsm?.FsmVariables.FindFsmTexture(mapDirKey)?.Value
-                     ?? engineFsm?.FsmVariables.FindFsmTexture("NORTH")?.Value;
-            draftTex = engineFsm?.FsmVariables.FindFsmTexture(draftDirKey)?.Value
-                       ?? engineFsm?.FsmVariables.FindFsmTexture("NORTH")?.Value
-                       ?? mapTex;
+            Texture northTex = engineFsm?.FsmVariables.FindFsmTexture("NORTH")?.Value;
+            mapTex = engineFsm?.FsmVariables.FindFsmTexture(mapDirKey)?.Value ?? northTex;
+
+            // Draft cards must NEVER show pixel-rotated textures (vanilla *_textless still carries the
+            // room title text, so a 90°/270° rotated texture puts the title sideways). Every valid entry
+            // orientation has a native upright texture; if a synthesized map fallback ever lands here,
+            // fall back cleanly to the native upright NORTH texture.
+            Texture candDraft = engineFsm?.FsmVariables.FindFsmTexture(draftDirKey)?.Value;
+            if (candDraft != null && !IsSynthesizedRotatedTexture(candDraft))
+                draftTex = candDraft;
+            else if (northTex != null && !IsSynthesizedRotatedTexture(northTex))
+                draftTex = northTex;
+            else
+                draftTex = candDraft ?? northTex ?? mapTex;
+        }
+
+        private static bool IsSynthesizedRotatedTexture(Texture tex)
+        {
+            if (tex == null) return false;
+            string n = tex.name;
+            return !string.IsNullOrEmpty(n) && n.IndexOf("_cotr_rot", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         /// <summary>
-        /// Synthesizes and caches 90°/180°/270° rotated cardinal map/card textures on Room Engines that only ship
-        /// a subset of orientations in vanilla Blue Prince (e.g. Veranda [N,S], Greenhouse [N,S], Outer Rooms [N],
-        /// The Kennel [N,W]). Symmetric orientations (e.g. Ballroom E/W) retain their native upright-text textures.
-        /// Populates both NORTH/EAST/SOUTH/WEST and *_textless FsmTextures so Map Tile &lt;N&gt;'s TextureCompare matches natively.
+        /// Synthesizes and caches 90°/180°/270° rotated cardinal map textures ONLY for Room Engines that
+        /// genuinely lack an orientation (null slots like Veranda/Greenhouse E/W or Secret Garden S, or
+        /// identical texture references reused across non-door-equivalent orientations like Tunnel/Outer Rooms).
+        /// Rooms that already ship 4 distinct native textures (including shifted-filename vanilla rooms like
+        /// Boiler Room, Morning Room, Room 8) and door-symmetric pairs (The Kennel, Ballroom, Corridor, Spare
+        /// Room, 4-ways) are left 100% untouched so their native upright card art &amp; text are never corrupted.
         /// </summary>
-        private static void EnsureDirectionalTexturesForEngine(PlayMakerFSM engineFsm, bool[] prefabDoors, bool[] prefabWindows)
+        private static void EnsureDirectionalTexturesForEngine(PlayMakerFSM engineFsm, bool[] prefabDoors)
         {
             if (engineFsm == null) return;
             try
             {
                 var vars = engineFsm.FsmVariables;
-                EnsureDirectionalSlotFamily(vars, "", prefabDoors, prefabWindows, preferTextlessForRotated: true);
-                EnsureDirectionalSlotFamily(vars, "_textless", prefabDoors, prefabWindows, preferTextlessForRotated: false);
+                EnsureDirectionalSlotFamily(vars, "", prefabDoors, preferTextlessForRotated: true);
+                EnsureDirectionalSlotFamily(vars, "_textless", prefabDoors, preferTextlessForRotated: false);
             }
             catch (Exception ex)
             {
@@ -2369,54 +2426,87 @@ namespace BluePrinceExpansion
             Il2CppHutongGames.PlayMaker.FsmVariables vars,
             string suffix,
             bool[] prefabDoors,
-            bool[] prefabWindows,
             bool preferTextlessForRotated)
         {
-            Texture baseNorth = vars.FindFsmTexture("NORTH" + suffix)?.Value;
-            Texture baseTextlessNorth = preferTextlessForRotated
-                ? (vars.FindFsmTexture("NORTH_textless")?.Value ?? baseNorth)
-                : baseNorth;
+            var slotVars = new Il2CppHutongGames.PlayMaker.FsmTexture[4];
+            var slotTex = new Texture[4];
+            int nonNullCount = 0;
+            for (int d = 0; d < 4; d++)
+            {
+                slotVars[d] = vars.FindFsmTexture(DirectionKeys[d] + suffix);
+                slotTex[d] = slotVars[d]?.Value;
+                if (slotTex[d] != null) nonNullCount++;
+            }
+            if (nonNullCount == 0) return;
 
-            // Find any valid anchor texture and its true orientation if NORTH itself is missing
-            Texture anchorTex = baseTextlessNorth ?? baseNorth;
-            int anchorDir = 0;
-            if (anchorTex == null)
+            // If all 4 directional slots are already populated with pairwise distinct textures
+            // (including Boiler Room, Morning Room, Room 8 whose vanilla filenames have shifted -e/-w suffixes),
+            // never overwrite them!
+            if (nonNullCount == 4)
+            {
+                bool allDistinct = true;
+                for (int a = 0; a < 4 && allDistinct; a++)
+                {
+                    for (int b = a + 1; b < 4; b++)
+                    {
+                        if (slotTex[a].Pointer == slotTex[b].Pointer)
+                        {
+                            allDistinct = false;
+                            break;
+                        }
+                    }
+                }
+                if (allDistinct) return;
+            }
+
+            // Anchor strictly by FSM slot index (preferring NORTH = 0), NEVER by filename suffix.
+            int anchorDir = -1;
+            Texture anchorTex = null;
+            if (slotTex[0] != null && !IsSynthesizedRotatedTexture(slotTex[0]))
+            {
+                anchorDir = 0;
+                Texture textlessNorth = preferTextlessForRotated ? vars.FindFsmTexture("NORTH_textless")?.Value : null;
+                anchorTex = (textlessNorth != null && !IsSynthesizedRotatedTexture(textlessNorth)) ? textlessNorth : slotTex[0];
+            }
+            else
             {
                 for (int d = 0; d < 4; d++)
                 {
-                    var t = vars.FindFsmTexture(DirectionKeys[d] + suffix)?.Value;
-                    if (t != null)
+                    if (slotTex[d] != null && !IsSynthesizedRotatedTexture(slotTex[d]))
                     {
-                        anchorTex = t;
-                        int parsed = TryParseTextureDirSuffix(t.name);
-                        anchorDir = parsed >= 0 ? parsed : d;
+                        anchorDir = d;
+                        anchorTex = slotTex[d];
                         break;
                     }
                 }
             }
-            else
-            {
-                int parsed = TryParseTextureDirSuffix(anchorTex.name);
-                if (parsed >= 0) anchorDir = parsed;
-            }
-            if (anchorTex == null) return;
+            if (anchorTex == null || anchorDir < 0) return;
 
             for (int d = 0; d < 4; d++)
             {
-                var fsmTex = vars.FindFsmTexture(DirectionKeys[d] + suffix);
-                if (fsmTex == null) continue;
+                var fsmTex = slotVars[d];
+                if (fsmTex == null || d == anchorDir) continue;
 
-                Texture cur = fsmTex.Value;
+                Texture cur = slotTex[d];
                 bool needsSynth = false;
                 if (cur == null)
                 {
                     needsSynth = true;
                 }
-                else
+                else if (!IsSynthesizedRotatedTexture(cur))
                 {
-                    int curDir = TryParseTextureDirSuffix(cur.name);
-                    if (curDir >= 0 && curDir != d && !AreOrientationsEquivalent(prefabDoors, prefabWindows, curDir, d))
-                        needsSynth = true;
+                    // Only synthesize if this slot duplicates an earlier slot's exact Texture object
+                    // AND their doorway layouts are NOT equivalent (ignoring windows so The Kennel /
+                    // Ballroom / Corridor / Spare Room retain their native upright E/W & N/S art).
+                    for (int prev = 0; prev < d; prev++)
+                    {
+                        if (slotTex[prev] != null && slotTex[prev].Pointer == cur.Pointer)
+                        {
+                            if (!AreDoorOrientationsEquivalent(prefabDoors, prev, d))
+                                needsSynth = true;
+                            break;
+                        }
+                    }
                 }
 
                 if (!needsSynth) continue;
@@ -2435,28 +2525,7 @@ namespace BluePrinceExpansion
             }
         }
 
-        private static int TryParseTextureDirSuffix(string texName)
-        {
-            if (string.IsNullOrEmpty(texName)) return -1;
-            string s = texName.Trim();
-            // Strip our own "_cotr_rot..." suffix if previously synthesized
-            int cotrIdx = s.IndexOf("_cotr_", StringComparison.OrdinalIgnoreCase);
-            if (cotrIdx > 0) s = s.Substring(0, cotrIdx);
-            if (s.EndsWith("_textless", StringComparison.OrdinalIgnoreCase))
-                s = s.Substring(0, s.Length - 9);
-            if (s.Length < 2 || s[s.Length - 2] != '-') return -1;
-            char c = char.ToLowerInvariant(s[s.Length - 1]);
-            return c switch
-            {
-                'n' => 0,
-                'e' => 1,
-                's' => 2,
-                'w' => 3,
-                _ => -1
-            };
-        }
-
-        private static bool AreOrientationsEquivalent(bool[] doors, bool[] windows, int rotA, int rotB)
+        private static bool AreDoorOrientationsEquivalent(bool[] doors, int rotA, int rotB)
         {
             if (doors == null || doors.Length < 4) return rotA == rotB;
             for (int ws = 0; ws < 4; ws++)
@@ -2464,7 +2533,6 @@ namespace BluePrinceExpansion
                 int la = (ws - rotA + 4) % 4;
                 int lb = (ws - rotB + 4) % 4;
                 if (doors[la] != doors[lb]) return false;
-                if (windows != null && windows.Length >= 4 && windows[la] != windows[lb]) return false;
             }
             return true;
         }
@@ -2651,6 +2719,7 @@ namespace BluePrinceExpansion
             _pendingProducedStandalone = standalone;
             _pendingProducedDoors = _storedPrefabDoors;
             _pendingProducedWindows = _storedPrefabWindows;
+            _pendingProducedEntryDoors = _storedPrefabEntryDoors;
             _pendingProducedDeadline = Time.unscaledTime + 30.0f;
             _pendingSettleRoomId = 0;
             _pendingSettleReadyAt = 0f;
@@ -2703,6 +2772,7 @@ namespace BluePrinceExpansion
             _storedIsOrindianBlackprint = false;
             _storedPrefabDoors = null;
             _storedPrefabWindows = null;
+            _storedPrefabEntryDoors = null;
             _usesRemainingToday = Math.Max(0, _usesRemainingToday - 1);
             _exhibitedInCurrentDraft = false;
             _exhibitedSessionId = -1;
@@ -2849,7 +2919,7 @@ namespace BluePrinceExpansion
                 // entry threshold! PLAN MANAGEMENT spawns onto Tile N (rot 0°) and rotates by PLAN<slot> - ROTATION AMOUNT,
                 // so properly oriented rooms are NEVER blindly spun 180°. Only correct yaw if the entry side has no door!
                 float yawBeforeFix = ch.eulerAngles.y;
-                if (EnsureSpawnedRoomFacesEntry(ch, clean, col, rank, _pendingProducedEntryWorldSide, _pendingProducedDoors, out int correctedMapRotSteps))
+                if (EnsureSpawnedRoomFacesEntry(ch, clean, col, rank, _pendingProducedEntryWorldSide, _pendingProducedEntryDoors ?? _pendingProducedDoors, out int correctedMapRotSteps))
                 {
                     expectedSteps = correctedMapRotSteps;
                     float deltaYaw = Mathf.DeltaAngle(yawBeforeFix, ch.eulerAngles.y);
@@ -3256,7 +3326,7 @@ namespace BluePrinceExpansion
             int col,
             int rank,
             int entryWorldSide,
-            bool[] fallbackMetaDoors,
+            bool[] validEntryMetaDoors,
             out int correctedMapRotSteps)
         {
             correctedMapRotSteps = 0;
@@ -3265,28 +3335,34 @@ namespace BluePrinceExpansion
             bool[] physDoors = new bool[4]; // 0=-Z, 1=-X, 2=+Z, 3=+X
             int metaOffset = FennAriesWindowTape.DetectRoomMetaLocalOffset(roomRoot);
 
-            var roomComp = roomRoot.GetComponent<Room>();
+            // Prefer RotatorTarget-filtered validEntryMetaDoors so solid dead-end walls or gated doors
+            // marked WallType.Door on Room (Boiler Room N, Closed Exhibit N, Foundation N, Rotunda N/E,
+            // Mechanarium N/E/W, Tunnel N, Room 8 E, Secret Passage N) are never treated as enterable.
             bool anyDoor = false;
-            if (roomComp != null)
+            if (validEntryMetaDoors != null && validEntryMetaDoors.Length >= 4)
             {
-                WallType[] wt = { roomComp.WallNorth, roomComp.WallEast, roomComp.WallSouth, roomComp.WallWest };
                 for (int i = 0; i < 4; i++)
                 {
-                    if (wt[i] == WallType.Door)
+                    if (validEntryMetaDoors[i])
                     {
                         physDoors[(i + metaOffset) & 3] = true;
                         anyDoor = true;
                     }
                 }
             }
-            if (!anyDoor && fallbackMetaDoors != null)
+            if (!anyDoor)
             {
-                for (int i = 0; i < 4; i++)
+                var roomComp = roomRoot.GetComponent<Room>();
+                if (roomComp != null)
                 {
-                    if (fallbackMetaDoors[i])
+                    WallType[] wt = { roomComp.WallNorth, roomComp.WallEast, roomComp.WallSouth, roomComp.WallWest };
+                    for (int i = 0; i < 4; i++)
                     {
-                        physDoors[(i + metaOffset) & 3] = true;
-                        anyDoor = true;
+                        if (wt[i] == WallType.Door)
+                        {
+                            physDoors[(i + metaOffset) & 3] = true;
+                            anyDoor = true;
+                        }
                     }
                 }
             }
@@ -3327,7 +3403,8 @@ namespace BluePrinceExpansion
             {
                 float chosenYaw = bestStep * 90f;
                 roomRoot.eulerAngles = new Vector3(roomRoot.eulerAngles.x, chosenYaw, roomRoot.eulerAngles.z);
-                correctedMapRotSteps = (bestStep + 2) % 4;
+                // Tile 1..45 have identity rotation (0°), so PLAN MANAGEMENT rotates rooms by mapRotSteps * 90°.
+                correctedMapRotSteps = bestStep;
                 ExpansionCore.DebugInfo($"[FennAriesEvidenceFolder] Corrected spawned '{cleanName}' yaw {origYaw:F0}° -> {chosenYaw:F0}° (mapRot={correctedMapRotSteps * 90}°, offEdgeDoors={bestOffEdge}) so doorway connects to entry side {entryWorldSide}.");
                 return true;
             }
@@ -3522,9 +3599,11 @@ namespace BluePrinceExpansion
             _storedCardTexture = ResolveCardTextureForEngine(engineGo, draftSlot: 0);
             _storedIsOrindianBlackprint = true;
             _exhibitedInCurrentDraft = false;
-            InspectEngineWalls(engineGo, out _storedPrefabDoors, out _storedPrefabWindows);
+            InspectEngineWalls(engineGo, out _storedPrefabDoors, out _storedPrefabWindows, out _storedPrefabEntryDoors);
             if (_storedPrefabDoors == null)
                 _storedPrefabDoors = new[] { false, true, true, true }; // Fallback T-Shape (E, S, W)
+            if (_storedPrefabEntryDoors == null)
+                _storedPrefabEntryDoors = _storedPrefabDoors;
 
             PruneEngineFromCenterTier1(engineGo);
             ExpansionCore.DebugInfo($"[FennAriesEvidenceFolder] Impounded B2 Blackprint '{_storedRoomName}' (engine='{_storedEngineName}') into Evidence Folder.");
@@ -3992,7 +4071,7 @@ namespace BluePrinceExpansion
             if (_instance == null || engineGo == null) return false;
             _instance.EnsureReferences();
 
-            InspectEngineWalls(engineGo, out var doors, out var windows);
+            InspectEngineWalls(engineGo, out var doors, out var windows, out var entryDoors);
             if (!_instance.TryFindValidRotationForWalls(
                 doors,
                 windows,
@@ -4005,7 +4084,8 @@ namespace BluePrinceExpansion
                 out standalone,
                 out _,
                 allowInteriorWindows: allowInteriorWindows,
-                allowOffEdgeDoors: allowOffEdgeDoors))
+                allowOffEdgeDoors: allowOffEdgeDoors,
+                entryDoors: entryDoors))
             {
                 return false;
             }
@@ -4013,7 +4093,6 @@ namespace BluePrinceExpansion
             var efsm = engineGo.GetComponent<PlayMakerFSM>();
             if (efsm != null)
             {
-                EnsureDirectionalTexturesForEngine(efsm, doors, windows);
                 ResolveTexturesForRotation(efsm, bestRotSteps, cardinalSteps, out Texture mapTex, out Texture draftTex);
                 orientedCardTex = draftTex ?? mapTex;
             }
@@ -4050,7 +4129,7 @@ namespace BluePrinceExpansion
             resolvedGemCost = 0;
             standalone = false;
 
-            InspectEngineWalls(engineGo, out var doors, out var windows);
+            InspectEngineWalls(engineGo, out var doors, out var windows, out var entryDoors);
 
             TryGetCurrentDraftLocation(out bool curStandalone, out int curCol, out int curRank, out int curCardSteps);
             if (!curStandalone && IsOuterRoomEngine(engineGo))
@@ -4077,7 +4156,8 @@ namespace BluePrinceExpansion
                 out standalone,
                 out _,
                 allowInteriorWindows: allowInteriorWin,
-                allowOffEdgeDoors: allowOffEdge))
+                allowOffEdgeDoors: allowOffEdge,
+                entryDoors: entryDoors))
             {
                 return false;
             }
@@ -4138,6 +4218,7 @@ namespace BluePrinceExpansion
                 _pendingProducedStandalone = standalone;
                 _pendingProducedDoors = doors;
                 _pendingProducedWindows = windows;
+                _pendingProducedEntryDoors = entryDoors;
                 _pendingProducedDeadline = Time.unscaledTime + 30.0f;
                 _pendingSettleRoomId = 0;
                 _pendingSettleReadyAt = 0f;

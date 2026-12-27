@@ -4,6 +4,7 @@ using System.Reflection;
 using BluePrinceExpansion.Chess;
 using BluePrinceExpansion.Powers;
 using BluePrinceFramework.Assets;
+using BluePrinceFramework.Interaction;
 using BluePrinceFramework.Player;
 using BluePrinceRooms;
 using Il2Cpp;
@@ -164,6 +165,8 @@ namespace BluePrinceExpansion.World
         private Vector3 _debugPinnedMousePos;
 #endif
         private bool _hoveredExitSign;
+        private bool _shopUsingControllerFocus;
+        private int _shopFocusIdx; // 0..offers.Count-1 = item rows, offers.Count = Exit Sign
 
         // Cloned native /UI OVERLAY CAM shop menu rig (rebuilt cleanly per day / scene)
         private Camera _shopUiCam;
@@ -1518,6 +1521,8 @@ namespace BluePrinceExpansion.World
             _debugPinnedHoverRow = -1;
 #endif
             _hoveredExitSign = false;
+            _shopUsingControllerFocus = ExpansionInputService.IsControllerActive();
+            _shopFocusIdx = 0;
 
             // Configure straight 2-tier Mount Holly Gift Shop style header (Kicker + Title, zero emblem overlap!)
             string kicker;
@@ -1621,6 +1626,8 @@ namespace BluePrinceExpansion.World
             _debugPinnedHoverRow = -1;
 #endif
             _hoveredExitSign = false;
+            _shopUsingControllerFocus = false;
+            _shopFocusIdx = 0;
             _activeShop3DPreviewPivot = null;
 
             if (_foodHoverTagGo != null && _foodHoverTagGo.activeSelf)
@@ -1853,9 +1860,8 @@ namespace BluePrinceExpansion.World
                 return;
             }
 
-            // Dismiss cleanly on Escape or Right-Click (ignoring opening frame)
-            if (Time.frameCount > _shopOpenedFrame &&
-                (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1)))
+            // Dismiss cleanly on Escape, Right-Click, or Controller B/Circle (ignoring opening frame)
+            if (Time.frameCount > _shopOpenedFrame && ExpansionInputService.IsUiCancelDown())
             {
                 CloseReddingtonShopMenu();
                 return;
@@ -1871,11 +1877,28 @@ namespace BluePrinceExpansion.World
             if (!_dailyShopOffers.TryGetValue(_openShopId, out var offers) || offers == null)
                 return;
 
-            var ray = _shopUiCam.ScreenPointToRay(Input.mousePosition);
-            bool clicked = Time.frameCount > _shopOpenedFrame && Input.GetMouseButtonDown(0);
+            int totalFocusSlots = offers.Count + 1; // 0..offers.Count-1 = rows, offers.Count = Exit Sign
+            if (_shopFocusIdx >= totalFocusSlots) _shopFocusIdx = 0;
 
-            // 1. Exit Sign hit-test
-            bool exitHit = _shopExitCollider != null && _shopExitCollider.enabled && _shopExitCollider.Raycast(ray, out _, 60f);
+            if (ExpansionInputService.DidMouseMoveThisFrame())
+                _shopUsingControllerFocus = false;
+
+            Vector2Int nav = ExpansionInputService.GetNavigationPulse(includeKeyboardArrows: true);
+            if (nav.y != 0 || nav.x != 0)
+            {
+                _shopUsingControllerFocus = true;
+                int delta = nav.y != 0 ? -nav.y : nav.x; // Down(-1) -> +1 next row; Up(+1) -> -1 prev row
+                _shopFocusIdx = (_shopFocusIdx + delta + totalFocusSlots) % totalFocusSlots;
+            }
+
+            var ray = _shopUiCam.ScreenPointToRay(Input.mousePosition);
+            bool mouseClicked = Time.frameCount > _shopOpenedFrame && Input.GetMouseButtonDown(0);
+            bool ctrlConfirm = Time.frameCount > _shopOpenedFrame && ExpansionInputService.IsUiConfirmOrKeyboardEnterDown();
+
+            // 1. Exit Sign hit-test (mouse or controller focus)
+            bool exitHit = _shopUsingControllerFocus
+                ? (_shopFocusIdx == offers.Count)
+                : (_shopExitCollider != null && _shopExitCollider.enabled && _shopExitCollider.Raycast(ray, out _, 60f));
             if (exitHit != _hoveredExitSign)
             {
                 _hoveredExitSign = exitHit;
@@ -1886,7 +1909,7 @@ namespace BluePrinceExpansion.World
                 if (exitHit)
                     NativeItemFoundShowcase.PlaySoftClickSound();
             }
-            if (exitHit && clicked)
+            if (exitHit && (mouseClicked || (_shopUsingControllerFocus && ctrlConfirm)))
             {
                 CloseReddingtonShopMenu();
                 return;
@@ -1896,14 +1919,22 @@ namespace BluePrinceExpansion.World
             int newHoverIdx = -1;
             if (!exitHit)
             {
-                for (int i = 0; i < offers.Count && i < _shopRows.Length; i++)
+                if (_shopUsingControllerFocus)
                 {
-                    var row = _shopRows[i];
-                    if (row?.Collider == null || !row.Collider.enabled) continue;
-                    if (row.Collider.Raycast(ray, out _, 60f))
+                    if (_shopFocusIdx >= 0 && _shopFocusIdx < offers.Count)
+                        newHoverIdx = _shopFocusIdx;
+                }
+                else
+                {
+                    for (int i = 0; i < offers.Count && i < _shopRows.Length; i++)
                     {
-                        newHoverIdx = i;
-                        break;
+                        var row = _shopRows[i];
+                        if (row?.Collider == null || !row.Collider.enabled) continue;
+                        if (row.Collider.Raycast(ray, out _, 60f))
+                        {
+                            newHoverIdx = i;
+                            break;
+                        }
                     }
                 }
             }
@@ -1941,7 +1972,7 @@ namespace BluePrinceExpansion.World
                 _activeShop3DPreviewPivot.Rotate(0f, 24f * Mathf.Min(0.05f, Time.unscaledDeltaTime), 0f, Space.Self);
             }
 
-            if (clicked && _hoveredShopRowIdx >= 0 && _hoveredShopRowIdx < offers.Count)
+            if ((mouseClicked || (_shopUsingControllerFocus && ctrlConfirm)) && _hoveredShopRowIdx >= 0 && _hoveredShopRowIdx < offers.Count)
             {
                 TryPurchaseShopOffer(_hoveredShopRowIdx);
             }

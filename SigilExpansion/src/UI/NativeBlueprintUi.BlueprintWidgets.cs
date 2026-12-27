@@ -19,7 +19,46 @@ namespace BluePrinceExpansion
         // --------------------------------------------------------------------
         // 4a. Crisp 2D Upright Sigil Strip Indicators & Blueprint Clock & Auto-Close
         // --------------------------------------------------------------------
-        public static void SetSigilIndicator(int index, Rect iconScreenRect, bool attuned, MoraJaiColor[] moraJaiCorners)
+        private static GameObject CreateBlueprintSelectionBrackets(Transform parent, Color bracketColor, float thickness = 2.6f, float armLen = 10f)
+        {
+            var frameGo = CreateUiObject("HoverBrackets", parent);
+            var frt = frameGo.GetComponent<RectTransform>();
+            frt.anchorMin = Vector2.zero;
+            frt.anchorMax = Vector2.one;
+            frt.offsetMin = new Vector2(-5f, -5f);
+            frt.offsetMax = new Vector2(5f, 5f);
+
+            // Subtle luminous backing glow + 4 crisp white-gold L-corner brackets (clear on both mouse & controller)
+            var glow = CreateFullStretchRawImage("Glow", frt, _texWhite, new Color(1.0f, 0.94f, 0.56f, 0.16f));
+            glow.raycastTarget = false;
+
+            void AddCorner(string name, Vector2 anchor, Vector2 pivot, Vector2 hSize, Vector2 vSize)
+            {
+                var h = CreateRawImage(name + "_H", frt, Vector2.zero, hSize, _texWhite, bracketColor);
+                h.raycastTarget = false;
+                h.rectTransform.anchorMin = anchor;
+                h.rectTransform.anchorMax = anchor;
+                h.rectTransform.pivot = pivot;
+                h.rectTransform.anchoredPosition = Vector2.zero;
+
+                var v = CreateRawImage(name + "_V", frt, Vector2.zero, vSize, _texWhite, bracketColor);
+                v.raycastTarget = false;
+                v.rectTransform.anchorMin = anchor;
+                v.rectTransform.anchorMax = anchor;
+                v.rectTransform.pivot = pivot;
+                v.rectTransform.anchoredPosition = Vector2.zero;
+            }
+
+            AddCorner("TL", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(armLen, thickness), new Vector2(thickness, armLen));
+            AddCorner("TR", new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(armLen, thickness), new Vector2(thickness, armLen));
+            AddCorner("BL", new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(armLen, thickness), new Vector2(thickness, armLen));
+            AddCorner("BR", new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(armLen, thickness), new Vector2(thickness, armLen));
+
+            frameGo.SetActive(false);
+            return frameGo;
+        }
+
+        public static void SetSigilIndicator(int index, Rect iconScreenRect, bool attuned, MoraJaiColor[] moraJaiCorners, bool hovered = false)
         {
             if (index < 0 || index > 8) return;
             if (!attuned)
@@ -51,6 +90,14 @@ namespace BluePrinceExpansion
                 pip.rectTransform.localEulerAngles = new Vector3(0f, 0f, 45f);
                 barGo.SetActive(false);
 
+                // Crisp luminous Blueprint selection bracket frame centered over the Sigil icon when hovered/selected
+                var hoverHolder = CreateUiObject("SigilHoverHolder", rt);
+                var hoverHolderRt = hoverHolder.GetComponent<RectTransform>();
+                hoverHolderRt.anchorMin = new Vector2(0.5f, 0.5f);
+                hoverHolderRt.anchorMax = new Vector2(0.5f, 0.5f);
+                hoverHolderRt.sizeDelta = new Vector2(56f, 56f);
+                var hoverFrame = CreateBlueprintSelectionBrackets(hoverHolderRt, new Color(1.0f, 0.96f, 0.62f, 0.98f), thickness: 2.8f, armLen: 12f);
+
                 // 4 tiny crisp upright Mora-Jai corner pips tucked cleanly right below the underline
                 var pips = new RawImage[4];
                 Vector2[] pipOffsets =
@@ -73,6 +120,10 @@ namespace BluePrinceExpansion
                     Rect = rt,
                     AttunedBar = barGo,
                     BarFillRect = barFill.rectTransform,
+                    BarFillImg = barFill,
+                    PipImg = pip,
+                    HoverFrameGo = hoverFrame,
+                    HoverFrameRect = hoverHolderRt,
                     MoraJaiPips = pips
                 });
             }
@@ -85,11 +136,27 @@ namespace BluePrinceExpansion
             // Anchor directly centered horizontally on iconScreenRect.center.x, right beneath iconScreenRect.yMin!
             float cx = (iconScreenRect.center.x / sw - 0.5f) * canvasSz.x;
             float bottomY = (iconScreenRect.yMin / sh - 0.5f) * canvasSz.y - 7f;
+            float iconCenterY = (iconScreenRect.center.y / sh - 0.5f) * canvasSz.y;
             slot.Rect.anchoredPosition = new Vector2(cx, bottomY);
 
             float iconCanvasW = (iconScreenRect.width / sw) * canvasSz.x;
+            float iconCanvasH = (iconScreenRect.height / sh) * canvasSz.y;
             if (slot.BarFillRect != null)
-                slot.BarFillRect.sizeDelta = new Vector2(Mathf.Clamp(iconCanvasW * 0.72f, 20f, 40f), 2.5f);
+                slot.BarFillRect.sizeDelta = new Vector2(Mathf.Clamp(iconCanvasW * (hovered ? 0.92f : 0.72f), 20f, 52f), hovered ? 3.5f : 2.5f);
+            if (slot.BarFillImg != null)
+                slot.BarFillImg.color = hovered ? new Color(1.0f, 0.98f, 0.72f, 1.0f) : new Color(0.98f, 0.86f, 0.42f, 0.95f);
+            if (slot.PipImg != null)
+            {
+                slot.PipImg.color = hovered ? Color.white : new Color(1.0f, 0.94f, 0.65f, 1f);
+                slot.PipImg.rectTransform.sizeDelta = hovered ? new Vector2(8.5f, 8.5f) : new Vector2(6.5f, 6.5f);
+            }
+            if (slot.HoverFrameRect != null && slot.HoverFrameGo != null)
+            {
+                slot.HoverFrameRect.anchoredPosition = new Vector2(0f, iconCenterY - bottomY);
+                slot.HoverFrameRect.sizeDelta = new Vector2(Mathf.Clamp(iconCanvasW, 38f, 76f), Mathf.Clamp(iconCanvasH, 38f, 76f));
+                if (slot.HoverFrameGo.activeSelf != hovered)
+                    slot.HoverFrameGo.SetActive(hovered);
+            }
 
             slot.AttunedBar.SetActive(true);
 
@@ -151,10 +218,10 @@ namespace BluePrinceExpansion
 
             slot.Rect.anchoredPosition = new Vector2(cx, cy);
             slot.Rect.sizeDelta = new Vector2(cw, ch);
-            slot.Rect.localScale = hovered ? new Vector3(1.14f, 1.14f, 1f) : Vector3.one;
+            slot.Rect.localScale = Vector3.one;
             if (slot.Img.texture != iconTex) slot.Img.texture = iconTex;
             slot.Img.color = hovered
-                ? new Color(1.00f, 0.88f, 0.28f, 1.0f)
+                ? new Color(1.00f, 0.94f, 0.52f, 1.0f)
                 : new Color(0.95f, 0.97f, 1.0f, 0.94f);
 
             if (!slot.Root.activeSelf) slot.Root.SetActive(true);
@@ -211,10 +278,10 @@ namespace BluePrinceExpansion
 
             _mountHollyCrestIcon.Rect.anchoredPosition = new Vector2(cx, cy);
             _mountHollyCrestIcon.Rect.sizeDelta = new Vector2(cw, ch);
-            _mountHollyCrestIcon.Rect.localScale = (active && hovered) ? new Vector3(1.14f, 1.14f, 1f) : Vector3.one;
+            _mountHollyCrestIcon.Rect.localScale = Vector3.one;
             if (_mountHollyCrestIcon.Img.texture != iconTex) _mountHollyCrestIcon.Img.texture = iconTex;
             _mountHollyCrestIcon.Img.color = (active && hovered)
-                ? new Color(1.00f, 0.88f, 0.28f, 1.0f)
+                ? new Color(1.00f, 0.94f, 0.52f, 1.0f)
                 : new Color(0.97f, 0.99f, 1.00f, 1.00f);
 
             if (!_mountHollyCrestIcon.Root.activeSelf) _mountHollyCrestIcon.Root.SetActive(true);
