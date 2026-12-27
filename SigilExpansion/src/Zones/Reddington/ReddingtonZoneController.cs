@@ -77,7 +77,7 @@ namespace BluePrinceExpansion.World
         private static readonly HashSet<string> SkipOutlineMaterials = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "mountain_slate", "mountain_foothill", "cliff_rock", "grass_moss", "valley_meadow_far", "valley_road", "valley_water",
-            "distant_manor", "distant_manor_wall", "botanical_glass_far", "distant_window_glow",
+            "distant_manor", "distant_manor_wall", "distant_manor_roof", "distant_manor_bastion", "botanical_glass_far", "distant_window_glow",
             "sign_synka", "sign_ruffington", "sign_giftshop_closed", "sign_provisioner", "sign_mainway", "sign_upper_alley", "sign_noticeboard",
             "sign_featherfall", "sign_boardwalk", "sign_trinsdale", "sign_botanical", "lab_glass", "conservatory_glass",
             "pine_dark", "pine_deep", "pine_mid",

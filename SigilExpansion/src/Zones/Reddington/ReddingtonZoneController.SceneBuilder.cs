@@ -1369,7 +1369,7 @@ namespace BluePrinceExpansion.World
             // (exact vanilla `ORINDIAN RUINS/Alternate Views/Point Light` technique: Bequest FORWARDADD has no FOG_EXP,
             // so a very subtle intensity lets architectural silhouettes softly emerge from 80%+ exponential mist!)
             _distantLandmarkLights.Clear();
-            AddDistantLandmarkLight(lightRoot.transform, "Light_DistantManor",      new Vector3(+8.0f,  +46.0f, -196.0f), new Color(0.76f, 0.84f, 0.94f, 1f), 0.18f, 95f);
+            AddDistantLandmarkLight(lightRoot.transform, "Light_DistantManor",      new Vector3(+8.0f,  +32.0f, -203.0f), new Color(0.74f, 0.82f, 0.92f, 1f), 0.12f, 58f);
             AddDistantLandmarkLight(lightRoot.transform, "Light_DistantBotanical",  new Vector3(+204.0f, +28.0f,  -62.0f), new Color(0.72f, 0.86f, 0.94f, 1f), 0.16f, 95f);
             AddDistantLandmarkLight(lightRoot.transform, "Light_DistantFeatherfall",new Vector3(-22.0f,  +58.0f, +264.0f), new Color(0.84f, 0.86f, 0.90f, 1f), 0.18f, 105f);
         }

@@ -871,7 +871,9 @@ namespace BluePrinceExpansion.World
             if (string.Equals(matName, "castle_roof_slate", StringComparison.OrdinalIgnoreCase)) return 0.34f;
             if (string.Equals(matName, "castle_stone", StringComparison.OrdinalIgnoreCase)) return 0.36f;
             if (string.Equals(matName, "castle_tower_stone", StringComparison.OrdinalIgnoreCase)) return 0.36f;
-            if (string.Equals(matName, "distant_manor_wall", StringComparison.OrdinalIgnoreCase)) return 0.38f;
+            if (string.Equals(matName, "distant_manor_wall", StringComparison.OrdinalIgnoreCase)) return 0.78f;
+            if (string.Equals(matName, "distant_manor_roof", StringComparison.OrdinalIgnoreCase)) return 0.72f;
+            if (string.Equals(matName, "distant_manor_bastion", StringComparison.OrdinalIgnoreCase)) return 0.72f;
             if (string.Equals(matName, "stone_ashlar", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(matName, "stone_dark", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(matName, "stone_moss", StringComparison.OrdinalIgnoreCase)) return 0.42f;
@@ -1206,12 +1208,30 @@ namespace BluePrinceExpansion.World
                     }
                     else if (string.Equals(matName, "distant_manor_wall", StringComparison.OrdinalIgnoreCase))
                     {
-                        // Calm weathered pale limestone Manor facade (Belvedere value parity — zero bright blowout!)
-                        tex.anisoLevel = 8;
-                        tex.mipMapBias = -0.85f;
+                        // Soft atmospheric pale limestone Manor rear facade (gentle mipmap blur so texture lines dissolve softly in fog!)
+                        tex.anisoLevel = 4;
+                        tex.mipMapBias = 0.25f;
                         if (mat.HasProperty("_Color")) mat.SetColor("_Color", new Color(0.76f, 0.80f, 0.84f, 1f));
-                        if (mat.HasProperty("_RampContrast")) mat.SetFloat("_RampContrast", 3.6f);
-                        if (mat.HasProperty("_OpacityDirt")) mat.SetFloat("_OpacityDirt", 0.06f);
+                        if (mat.HasProperty("_RampContrast")) mat.SetFloat("_RampContrast", 2.6f);
+                        if (mat.HasProperty("_OpacityDirt")) mat.SetFloat("_OpacityDirt", 0.04f);
+                    }
+                    else if (string.Equals(matName, "distant_manor_roof", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Soft weathered alpine slate roof & clock dome on distant Mount Holly Manor (zero bold seam stripes!)
+                        tex.anisoLevel = 4;
+                        tex.mipMapBias = 0.25f;
+                        if (mat.HasProperty("_Color")) mat.SetColor("_Color", new Color(0.70f, 0.76f, 0.82f, 1f));
+                        if (mat.HasProperty("_RampContrast")) mat.SetFloat("_RampContrast", 2.8f);
+                        if (mat.HasProperty("_OpacityDirt")) mat.SetFloat("_OpacityDirt", 0.04f);
+                    }
+                    else if (string.Equals(matName, "distant_manor_bastion", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Soft muted retaining bastion & Belvedere terrace stonework beneath distant Mount Holly Manor
+                        tex.anisoLevel = 4;
+                        tex.mipMapBias = 0.25f;
+                        if (mat.HasProperty("_Color")) mat.SetColor("_Color", new Color(0.74f, 0.78f, 0.82f, 1f));
+                        if (mat.HasProperty("_RampContrast")) mat.SetFloat("_RampContrast", 2.8f);
+                        if (mat.HasProperty("_OpacityDirt")) mat.SetFloat("_OpacityDirt", 0.04f);
                     }
                     else if (string.Equals(matName, "valley_meadow_far", StringComparison.OrdinalIgnoreCase))
                     {
@@ -1375,6 +1395,8 @@ namespace BluePrinceExpansion.World
                 string.Equals(matName, "valley_road", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(matName, "distant_manor", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(matName, "distant_manor_wall", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(matName, "distant_manor_roof", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(matName, "distant_manor_bastion", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(matName, "botanical_glass_far", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(matName, "belfry_shadow", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(matName, "bazaar_crimson", StringComparison.OrdinalIgnoreCase) ||

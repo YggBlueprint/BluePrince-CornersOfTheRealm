@@ -22,9 +22,11 @@ namespace BluePrinceExpansion.Powers
     /// directly at an unobstructed distant Reddington for ~1.35s:
     ///   1. Switches the center reticle to the Nuance Glider icon (registered natively into
     ///      `/Global Manager`'s `Cursors` array via <see cref="CursorArbitrator"/>).
-    ///   2. Slides up a native 3D Nuance Glider prop + cloned vanilla `[E] Glide` prompt in the
-    ///      lower-left corner (matching vanilla `/UI OVERLAY CAM/The Lower Left` Upgrade Disk UX).
-    ///   3. Pressing `E` (or Left-Click) launches the first-person wing-unfold &amp; leap sequence
+    ///   2. Slides up a native 3D Nuance Glider prop + cloned vanilla `[E] Glide` / `[Y] Glide` prompt
+    ///      in the lower-left corner (matching vanilla `/UI OVERLAY CAM/The Lower Left` Upgrade Disk UX,
+    ///      whose Rewired `TestButton` tracks `"use item"`).
+    ///   3. Pressing `"use item"` (`E` on KB / `Y`/`Triangle` on controller) — or primary interact
+    ///      (Left-Click / `A`/`Cross`) — launches the first-person wing-unfold &amp; leap sequence
     ///      off the overlook directly into Reddington's Glider Terrace (0 Steps, 1 Glider use).
     /// </summary>
     public sealed partial class NuanceParaglider
@@ -276,8 +278,16 @@ namespace BluePrinceExpansion.Powers
                 EnsureGliderCursorClaimed();
                 TickLowerLeftSlideAnimation(show: true, dt);
 
+                bool useItemDown =
+                    ExpansionInputService.GetButtonDown(ExpansionInputService.ActionUseItem) ||
+                    (ExpansionInputService.IsControllerActive() &&
+                     ExpansionInputService.GetButtonDown(ExpansionInputService.ActionTopButton));
+
                 if (Time.unscaledTime >= _lastTriggerCooldownAt &&
-                    (Input.GetKeyDown(KeyCode.E) || Input.GetMouseButtonDown(0) || BluePrinceFramework.Interaction.ExpansionInputService.IsWorldInteractDown()))
+                    (useItemDown ||
+                     Input.GetKeyDown(KeyCode.E) ||
+                     Input.GetMouseButtonDown(0) ||
+                     ExpansionInputService.IsWorldInteractDown()))
                 {
                     _lastTriggerCooldownAt = Time.unscaledTime + 0.5f;
                     WorldInteractionService.Instance.SuppressClicksForFrames(2);

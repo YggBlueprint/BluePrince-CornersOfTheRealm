@@ -551,6 +551,9 @@ namespace BluePrinceExpansion
             _erajaKeyGlintBasePos = Vector2.zero;
             _erajaDustCoverGo = null;
             _erajaDustCoverRect = null;
+            _erajaKeyCaretGo = null;
+            _erajaKeyCaretRect = null;
+            _erajaKeyControllerFocused = false;
             _erajaLastClockMinutes = -1f;
             _erajaPrevObservedMinutes = -1f;
             _erajaSacredGlowAlpha = 0f;
@@ -579,7 +582,8 @@ namespace BluePrinceExpansion
         public static string DebugGetErajaSacredState()
         {
             float mins = Powers.ErajaAlarmClock.GetLiveElapsedManorMinutes();
-            return $"open={_erajaEmblemRect != null} mins={mins:F2} sacred={_erajaSacredActive} glow={_erajaSacredGlowAlpha:F2} cover={_erajaCoverOpen} flip={_erajaFlipProgress:F2} hovered={_erajaWatchHovered}";
+            bool caretOn = _erajaKeyCaretGo != null && _erajaKeyCaretGo.activeSelf;
+            return $"open={_erajaEmblemRect != null} mins={mins:F2} sacred={_erajaSacredActive} glow={_erajaSacredGlowAlpha:F2} cover={_erajaCoverOpen} flip={_erajaFlipProgress:F2} hovered={_erajaWatchHovered} keyFocused={_erajaKeyControllerFocused} caretActive={caretOn}";
         }
 #endif
 
@@ -705,6 +709,10 @@ namespace BluePrinceExpansion
                 _erajaDustCoverRect.localScale = new Vector3(0f, 1f, 1f);
                 _erajaDustCoverGo = coverImg.gameObject;
                 _erajaDustCoverGo.SetActive(false);
+
+                // 5. Crisp white downward caret above the winding key (or flipped cover) when focused via controller
+                _erajaKeyCaretGo = CreateDownCaretMarker("ErajaKeyFocusCaret", emblemRect.parent, new Vector2(24f, 18f), out _erajaKeyCaretRect);
+                _erajaKeyCaretGo.SetActive(false);
             }
 
             _erajaEmblemRect = emblemRect;
@@ -712,6 +720,7 @@ namespace BluePrinceExpansion
             _erajaMinShadowRect = minShadowImg.rectTransform;
             _erajaHourHandRect = hourImg.rectTransform;
             _erajaMinHandRect = minImg.rectTransform;
+            _erajaKeyControllerFocused = false;
             _erajaLastClockMinutes = -1f;
             _erajaCoverOpen = false;
             _erajaFlipProgress = 0f;
@@ -864,6 +873,59 @@ namespace BluePrinceExpansion
                     }
                 }
             }
+
+            UpdateErajaKeyCaretVisual();
+        }
+
+        private static void InitializeErajaControllerFocus()
+        {
+            if (!_modalUsingControllerFocus || !IsErajaSacredInteractive())
+            {
+                _erajaKeyControllerFocused = false;
+                UpdateErajaKeyCaretVisual();
+                return;
+            }
+
+            if (!HasAnyEnabledModalButton())
+            {
+                _erajaKeyControllerFocused = true;
+                _focusedButtonIndex = -1;
+                _erajaWatchHovered = true;
+            }
+            else
+            {
+                _erajaKeyControllerFocused = false;
+            }
+
+            UpdateErajaKeyCaretVisual();
+        }
+
+        private static void UpdateErajaKeyCaretVisual()
+        {
+            if (_erajaKeyCaretGo == null || _erajaKeyCaretRect == null || _erajaEmblemRect == null)
+                return;
+
+            bool midFlip = _erajaFlipProgress > 0.08f && _erajaFlipProgress < 0.92f;
+            bool showCaret = _erajaKeyControllerFocused && _modalUsingControllerFocus && IsErajaSacredInteractive() && !midFlip;
+
+            if (_erajaKeyCaretGo.activeSelf != showCaret)
+                _erajaKeyCaretGo.SetActive(showCaret);
+
+            if (!showCaret) return;
+
+            if (_erajaCoverOpen)
+            {
+                // When flipped open to Mary's inscription, place caret cleanly above the top hinge of the brass cover
+                _erajaKeyCaretRect.anchoredPosition = _erajaEmblemRect.anchoredPosition +
+                    new Vector2(0f, _erajaEmblemRect.sizeDelta.y * 0.435f + 14f);
+            }
+            else
+            {
+                // Point directly down onto the glinting brass winding key in the lower-left velvet tray
+                _erajaKeyCaretRect.anchoredPosition = _erajaEmblemRect.anchoredPosition +
+                    _erajaKeyGlintBasePos + new Vector2(0f, 38f);
+            }
+            _erajaKeyCaretGo.transform.SetAsLastSibling();
         }
 
         /// <summary>

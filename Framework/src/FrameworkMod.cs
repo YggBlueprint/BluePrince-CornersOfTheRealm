@@ -6,7 +6,7 @@ using BluePrinceFramework.UI;
 using BluePrinceFramework.World;
 using MelonLoader;
 
-[assembly: MelonInfo(typeof(BluePrinceFramework.FrameworkMod), "YggBp-Framework", "0.13", "YggBlueprint", null)]
+[assembly: MelonInfo(typeof(BluePrinceFramework.FrameworkMod), "YggBp-Framework", "0.14", "YggBlueprint", null)]
 [assembly: MelonGame("Dogubomb", "BLUE PRINCE")]
 [assembly: MelonPriority(-100)]
 

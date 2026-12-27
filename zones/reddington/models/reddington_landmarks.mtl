@@ -71,6 +71,26 @@ d 1.000000
 illum 2
 map_Kd textures/tex_red_cliff_rock.png
 
+newmtl distant_manor_bastion
+Ns 6.399997
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_distant_manor_bastion.png
+
+newmtl distant_manor_roof
+Ns 6.399997
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/tex_red_distant_manor_roof.png
+
 newmtl distant_manor_wall
 Ns 10.000005
 Ka 1.000000 1.000000 1.000000
@@ -79,7 +99,7 @@ Ke 0.000000 0.000000 0.000000
 Ni 1.500000
 d 1.000000
 illum 2
-map_Kd textures/tex_red_ashlar_stone.png
+map_Kd textures/tex_red_distant_manor_wall.png
 
 newmtl distant_window_glow
 Ns 250.000000

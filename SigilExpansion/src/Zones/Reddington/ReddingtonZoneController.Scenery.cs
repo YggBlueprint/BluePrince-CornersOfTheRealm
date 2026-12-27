@@ -299,17 +299,19 @@ namespace BluePrinceExpansion.World
                     new Vector3(x, y, z), FacePointYaw(x, z, 0f, -8f), new Vector3(sx, sy, 1f));
             }
 
-            // Close-in flanking pines & boulders hugging 3D Mount Holly Manor's left & right plateau wings (+8, -221)
+            // Close-in flanking pines hugging 3D Mount Holly Manor's left (East) & right (West) plateau wings (+8, -215.5),
+            // scaled to the compact 50% manor silhouette and keeping the West estate road pass (~X=-18..-19) 100% open!
             if (matCyl != null)
             {
                 var mhFlankPines = new (float x, float z, float sx, float sy, string mesh)[]
                 {
-                    (-16.5f, -217f,  1.65f, 1.75f, "TREE UI A2"),
-                    (-22.0f, -222f, -1.85f, 1.95f, "TREE UI b2"),
-                    (-13.5f, -229f,  1.70f, 1.80f, "TREE UI c2"),
-                    (+31.5f, -217f, -1.65f, 1.75f, "TREE UI d1"),
-                    (+37.5f, -222f,  1.85f, 1.95f, "TREE UI A2"),
-                    (+29.5f, -229f, -1.70f, 1.80f, "TREE UI b2"),
+                    ( -7.5f, -215f,  1.12f, 1.18f, "TREE UI A2"),
+                    ( -9.5f, -224f, -1.24f, 1.30f, "TREE UI b2"),
+                    (-29.5f, -214f,  1.28f, 1.36f, "TREE UI c2"),
+                    (-33.5f, -223f, -1.35f, 1.42f, "TREE UI d1"),
+                    (+22.5f, -213f, -1.16f, 1.22f, "TREE UI d1"),
+                    (+27.5f, -219f,  1.28f, 1.36f, "TREE UI A2"),
+                    (+23.0f, -227f, -1.24f, 1.30f, "TREE UI b2"),
                 };
                 for (int i = 0; i < mhFlankPines.Length; i++)
                 {
@@ -963,13 +965,14 @@ namespace BluePrinceExpansion.World
 
         private static float SampleRoadCenterX(float z)
         {
-            float t = Mathf.Clamp01((-13.5f - z) / 198.5f);
-            float baseX = -34.2f * Mathf.Exp(-t * 4.4f) + 8.0f * Mathf.Pow(t, 1.30f);
+            float t = Mathf.Clamp01((-13.5f - z) / 220.5f);
+            float baseX = -16.8f - 17.4f * Mathf.Exp(-t * 4.8f);
             float rampIn = SmoothStep(0f, 0.14f, t);
             float sBend = rampIn * (
-                13.5f * Mathf.Sin(t * Mathf.PI * 1.95f - 0.18f) * (1f - 0.72f * SmoothStep(0.65f, 1f, t))
-                - 7.5f * Mathf.Exp(-Mathf.Pow((t - 0.78f) / 0.14f, 2f)));
-            return baseX + sBend;
+                12.0f * Mathf.Sin(t * Mathf.PI * 1.45f - 0.12f) * (1f - 0.85f * SmoothStep(0.55f, 0.92f, t))
+                - 2.8f * Mathf.Exp(-Mathf.Pow((t - 0.72f) / 0.16f, 2f)));
+            float westTuck = -1.6f * SmoothStep(0.86f, 1f, t);
+            return baseX + sBend + westTuck;
         }
 
         private static float SampleNorthRoadCenterX(float z)

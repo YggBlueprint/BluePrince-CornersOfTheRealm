@@ -265,6 +265,7 @@ namespace BluePrinceExpansion
         private static byte[] _moraJaiCornerEdgeMap;
         private static byte[] _moraJaiCornerHitMap;
         private static readonly Vector2[] _moraJaiCornerUvCenters = new Vector2[4];
+        private static readonly float[] _moraJaiCornerUvTopY = new float[4];
         private static Color32[] _moraJaiBasePxCache;
         private static Color32[] _moraJaiOutPxScratch;
         private static Texture2D _moraJaiLidDynamicTex;
@@ -402,6 +403,7 @@ namespace BluePrinceExpansion
             double[] sumX = new double[4];
             double[] sumY = new double[4];
             int[] counts = new int[4];
+            int[] maxY = { -1, -1, -1, -1 };
 
             for (int y = 0; y < h; y++)
             {
@@ -420,6 +422,7 @@ namespace BluePrinceExpansion
                         sumX[c] += x;
                         sumY[c] += y;
                         counts[c]++;
+                        if (y > maxY[c]) maxY[c] = y;
                     }
                 }
             }
@@ -496,9 +499,15 @@ namespace BluePrinceExpansion
             for (int c = 0; c < 4; c++)
             {
                 if (counts[c] > 0)
+                {
                     _moraJaiCornerUvCenters[c] = new Vector2((float)(sumX[c] / counts[c]) / w, (float)(sumY[c] / counts[c]) / h);
+                    _moraJaiCornerUvTopY[c] = maxY[c] >= 0 ? (maxY[c] + 1f) / h : (_moraJaiCornerUvCenters[c].y + 0.06f);
+                }
                 else
+                {
                     _moraJaiCornerUvCenters[c] = new Vector2(0.5f, 0.5f);
+                    _moraJaiCornerUvTopY[c] = 0.56f;
+                }
             }
 
             _moraJaiMaskW = w;

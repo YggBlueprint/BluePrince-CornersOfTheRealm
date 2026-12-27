@@ -228,6 +228,9 @@ namespace BluePrinceExpansion
         private static Vector2 _erajaKeyGlintBasePos;
         private static GameObject _erajaDustCoverGo;
         private static RectTransform _erajaDustCoverRect;
+        private static GameObject _erajaKeyCaretGo;
+        private static RectTransform _erajaKeyCaretRect;
+        private static bool _erajaKeyControllerFocused;
         private static float _erajaLastClockMinutes = -1f;
         private static float _erajaPrevObservedMinutes = -1f;
         private static float _erajaSacredGlowAlpha;
@@ -245,6 +248,12 @@ namespace BluePrinceExpansion
         private static UiButtonBinding _moraJaiInvokeBtn;
         private static TextMeshProUGUI _moraJaiFooterTmp;
         private static CanvasGroup _moraJaiRightColumnCg;
+        private static GameObject _moraJaiCornerCaretGo;
+        private static RectTransform _moraJaiCornerCaretRect;
+        private static GameObject _moraJaiChangeColorPromptGo;
+        private static Image _moraJaiChangeColorBtnImg;
+        private static TextMeshProUGUI _moraJaiChangeColorFallbackTmp;
+        private static int _moraJaiPromptCachedControllerState = -1;
         private static int _moraJaiHoveredCorner = -1;
         private static bool _moraJaiInteractive;
 
@@ -1074,7 +1083,8 @@ namespace BluePrinceExpansion
             _activeModalOpenedFrame = Time.frameCount;
             _focusedButtonIndex = -1;
             _modalUsingControllerFocus = ExpansionInputService.IsControllerActive();
-            _moraJaiControllerCornerCursor = 0;
+            _moraJaiControllerCornerCursor = -1;
+            _erajaKeyControllerFocused = false;
             ExpansionInputService.ResetNavigationRepeat();
             SetModalOwner(_activeModalOwnerKey, true, blockTabMenu: !closeWhenBlueprintCloses);
 
@@ -1101,15 +1111,6 @@ namespace BluePrinceExpansion
             else if (mouseMoved && !ExpansionInputService.IsControllerActive())
                 _modalUsingControllerFocus = false;
 
-            if (_modalUsingControllerFocus && _activeButtons.Count > 0)
-            {
-                if (_focusedButtonIndex < 0 || _focusedButtonIndex >= _activeButtons.Count || !IsButtonSelectable(_activeButtons[_focusedButtonIndex]))
-                    _focusedButtonIndex = FindFirstSelectableButtonIndex();
-
-                if (nav != Vector2Int.zero && _focusedButtonIndex >= 0)
-                    _focusedButtonIndex = StepModalButtonFocus(_focusedButtonIndex, nav);
-            }
-
             // Mouse hit-testing (always active when mouse is used, syncs focus on hover)
             UiButtonBinding mouseHitBtn = null;
             int mouseHitIdx = -1;
@@ -1129,10 +1130,54 @@ namespace BluePrinceExpansion
             {
                 _modalUsingControllerFocus = false;
                 _focusedButtonIndex = mouseHitIdx;
+                _erajaKeyControllerFocused = false;
+            }
+
+            // Eraja Sacred Hour (1:30-1:59 PM) controller selection between right-side REST button & left-side winding key
+            bool erajaSacredNow = IsErajaSacredInteractive();
+            bool consumedNavForEraja = false;
+            if (!erajaSacredNow || !_modalUsingControllerFocus)
+            {
+                _erajaKeyControllerFocused = false;
+            }
+            else
+            {
+                bool hasEnabledBtn = HasAnyEnabledModalButton();
+                if (!hasEnabledBtn)
+                {
+                    _erajaKeyControllerFocused = true;
+                    _focusedButtonIndex = -1;
+                    consumedNavForEraja = nav != Vector2Int.zero;
+                }
+                else if (!_erajaKeyControllerFocused && nav.x < 0)
+                {
+                    _erajaKeyControllerFocused = true;
+                    _focusedButtonIndex = -1;
+                    consumedNavForEraja = true;
+                }
+                else if (_erajaKeyControllerFocused && nav.x > 0)
+                {
+                    _erajaKeyControllerFocused = false;
+                    _focusedButtonIndex = FindFirstSelectableButtonIndex();
+                    consumedNavForEraja = true;
+                }
+                else if (_erajaKeyControllerFocused && nav != Vector2Int.zero)
+                {
+                    consumedNavForEraja = true;
+                }
+            }
+
+            if (_modalUsingControllerFocus && !_erajaKeyControllerFocused && _activeButtons.Count > 0)
+            {
+                if (_focusedButtonIndex < 0 || _focusedButtonIndex >= _activeButtons.Count || !IsButtonSelectable(_activeButtons[_focusedButtonIndex]))
+                    _focusedButtonIndex = FindFirstSelectableButtonIndex();
+
+                if (!consumedNavForEraja && nav != Vector2Int.zero && _focusedButtonIndex >= 0)
+                    _focusedButtonIndex = StepModalButtonFocus(_focusedButtonIndex, nav);
             }
 
             UiButtonBinding visualHoverBtn = _modalUsingControllerFocus
-                ? (_focusedButtonIndex >= 0 && _focusedButtonIndex < _activeButtons.Count ? _activeButtons[_focusedButtonIndex] : null)
+                ? (!_erajaKeyControllerFocused && _focusedButtonIndex >= 0 && _focusedButtonIndex < _activeButtons.Count ? _activeButtons[_focusedButtonIndex] : null)
                 : mouseHitBtn;
 
             if (_hoveredButton != visualHoverBtn)
@@ -1145,7 +1190,7 @@ namespace BluePrinceExpansion
 
             // Eraja Sacred Hour (1:30-1:59 PM) unlatched pocket-watch hover & click/controller flip interaction
             bool hoveringErajaWatch = false;
-            if (mouseHitBtn == null && IsErajaSacredInteractive())
+            if (mouseHitBtn == null && erajaSacredNow)
             {
                 var watchTargetRt = (_erajaDustCoverGo != null && _erajaDustCoverGo.activeInHierarchy)
                     ? _erajaDustCoverRect
@@ -1153,15 +1198,18 @@ namespace BluePrinceExpansion
                 if (watchTargetRt != null && RectTransformUtility.RectangleContainsScreenPoint(watchTargetRt, mouse, null))
                     hoveringErajaWatch = true;
             }
-            _erajaWatchHovered = hoveringErajaWatch;
+            _erajaWatchHovered = hoveringErajaWatch || (_erajaKeyControllerFocused && _modalUsingControllerFocus);
+            if (_erajaEmblemRect != null)
+                UpdateErajaKeyCaretVisual();
 
-            if (IsErajaSacredInteractive() && (ExpansionInputService.IsUseItemDown() || ExpansionInputService.IsUseItem2Down()))
+            if (erajaSacredNow && (ExpansionInputService.IsUseItemDown() || ExpansionInputService.IsUseItem2Down()))
             {
                 ToggleErajaSacredDustCover();
+                UpdateErajaKeyCaretVisual();
                 return;
             }
 
-            // Mora-Jai Charm interactive corner panes (mouse hover + LB/RB/X controller cycling)
+            // Mora-Jai Charm interactive corner panes (mouse hover + directional/LB/RB selection caret + [Y] Change Color prompt)
             int hitMoraJaiCorner = -1;
             int hoveredCycleCorner = -1;
             if (mouseHitBtn == null && _moraJaiInteractive && _moraJaiEmblemRect != null)
@@ -1173,27 +1221,32 @@ namespace BluePrinceExpansion
 
             if (_moraJaiInteractive && _modalUsingControllerFocus)
             {
-                if (ExpansionInputService.IsPageNextDown() || nav.x > 0)
-                    _moraJaiControllerCornerCursor = FindNextCycleableMoraJaiCorner(_moraJaiControllerCornerCursor, +1);
-                else if (ExpansionInputService.IsPagePrevDown() || nav.x < 0)
-                    _moraJaiControllerCornerCursor = FindNextCycleableMoraJaiCorner(_moraJaiControllerCornerCursor, -1);
+                if (_moraJaiControllerCornerCursor < 0 || !MoraJaiHouseManager.CanCycleUiCorner(_moraJaiControllerCornerCursor))
+                    _moraJaiControllerCornerCursor = FindFirstCycleableMoraJaiCorner();
 
-                if (hoveredCycleCorner < 0 && MoraJaiHouseManager.CanCycleUiCorner(_moraJaiControllerCornerCursor))
-                    hoveredCycleCorner = _moraJaiControllerCornerCursor;
-
-                if (ExpansionInputService.IsUseItemDown() || ExpansionInputService.IsUseItem2Down())
+                if (_moraJaiControllerCornerCursor >= 0)
                 {
-                    int targetCorner = MoraJaiHouseManager.CanCycleUiCorner(_moraJaiControllerCornerCursor)
-                        ? _moraJaiControllerCornerCursor
-                        : FindNextCycleableMoraJaiCorner(-1, +1);
-                    if (targetCorner >= 0 && MoraJaiHouseManager.CanCycleUiCorner(targetCorner))
+                    if (ExpansionInputService.IsShoulderNextDown())
+                        _moraJaiControllerCornerCursor = FindNextCycleableMoraJaiCorner(_moraJaiControllerCornerCursor, +1);
+                    else if (ExpansionInputService.IsShoulderPrevDown())
+                        _moraJaiControllerCornerCursor = FindNextCycleableMoraJaiCorner(_moraJaiControllerCornerCursor, -1);
+                    else if (nav != Vector2Int.zero)
+                        _moraJaiControllerCornerCursor = StepMoraJaiCornerCursor(_moraJaiControllerCornerCursor, nav);
+
+                    if (hoveredCycleCorner < 0 && MoraJaiHouseManager.CanCycleUiCorner(_moraJaiControllerCornerCursor))
+                        hoveredCycleCorner = _moraJaiControllerCornerCursor;
+
+                    if (ExpansionInputService.IsUseItemDown() || ExpansionInputService.IsUseItem2Down())
                     {
-                        _moraJaiControllerCornerCursor = targetCorner;
-                        HandleMoraJaiCornerClick(targetCorner);
+                        HandleMoraJaiCornerClick(_moraJaiControllerCornerCursor);
+                        UpdateMoraJaiControllerChrome();
                         return;
                     }
                 }
             }
+
+            if (_moraJaiInteractive)
+                UpdateMoraJaiControllerChrome();
 
             if (hoveredCycleCorner != _moraJaiHoveredCorner)
             {
@@ -1204,6 +1257,13 @@ namespace BluePrinceExpansion
             // Controller Confirm (A / Cross / Enter — never fires on Mouse0)
             if (ExpansionInputService.IsUiConfirmDown())
             {
+                if (_erajaKeyControllerFocused && erajaSacredNow)
+                {
+                    ToggleErajaSacredDustCover();
+                    UpdateErajaKeyCaretVisual();
+                    return;
+                }
+
                 if (_activeButtons.Count > 0)
                 {
                     int idx = _focusedButtonIndex >= 0 && _focusedButtonIndex < _activeButtons.Count
@@ -1216,10 +1276,16 @@ namespace BluePrinceExpansion
                         catch (Exception ex) { ExpansionCore.Log.Error($"[NativeBlueprintUi] Button callback error: {ex}"); }
                         return;
                     }
+                    // Keep Mora-Jai inspect open while multi-colored corners can be tuned (Y changes color, B closes)
+                    if (_moraJaiInteractive && HasAnyCycleableMoraJaiCorner())
+                        return;
                     // No enabled action buttons (e.g. greyed-out REST/INVOKE) -> dismiss modal cleanly on Confirm
                     CloseActiveModal();
                     return;
                 }
+
+                if (_moraJaiInteractive && HasAnyCycleableMoraJaiCorner())
+                    return;
 
                 // Info-only inspect modal (e.g. Permanent Unlock / Relic card with 0 buttons) -> dismiss cleanly on Confirm
                 CloseActiveModal();
@@ -1260,6 +1326,56 @@ namespace BluePrinceExpansion
         private static bool IsButtonSelectable(UiButtonBinding b)
         {
             return b != null && b.Enabled && b.Rect != null && b.Rect.gameObject.activeInHierarchy;
+        }
+
+        private static bool HasAnyEnabledModalButton()
+        {
+            for (int i = 0; i < _activeButtons.Count; i++)
+            {
+                if (IsButtonSelectable(_activeButtons[i]))
+                    return true;
+            }
+            return false;
+        }
+
+        private static GameObject CreateDownCaretMarker(string name, Transform parent, Vector2 size, out RectTransform caretRt)
+        {
+            if (_texDownCaret == null)
+                _texDownCaret = BuildDownCaretTexture();
+
+            var root = CreateUiObject(name, parent);
+            caretRt = root.GetComponent<RectTransform>();
+            caretRt.anchorMin = new Vector2(0.5f, 0.5f);
+            caretRt.anchorMax = new Vector2(0.5f, 0.5f);
+            caretRt.pivot = new Vector2(0.5f, 0.5f);
+            caretRt.sizeDelta = size;
+
+            // Crisp hand-inked dark backing + drop shadow so white caret pops cleanly on both dark velvet & pale ivory tiles
+            var shadow = CreateRawImage("CaretShadow", caretRt, new Vector2(1.6f, -2.6f), size + new Vector2(5f, 4f), _texDownCaret, new Color(0f, 0f, 0f, 0.55f));
+            shadow.raycastTarget = false;
+            var outline = CreateRawImage("CaretInkOutline", caretRt, new Vector2(0f, -0.4f), size + new Vector2(6f, 5f), _texDownCaret, new Color(0.03f, 0.04f, 0.07f, 0.94f));
+            outline.raycastTarget = false;
+            var fill = CreateRawImage("CaretFill", caretRt, Vector2.zero, size, _texDownCaret, Color.white);
+            fill.raycastTarget = false;
+            return root;
+        }
+
+        private static Sprite TryGetNativeButtonSprite(string actionRef)
+        {
+            try
+            {
+                var handler = Il2CppBluePrince.Globals.buttonImagesHandler;
+                if (handler == null || !handler.loaded) return null;
+                var sp = handler.GetButtonImage(actionRef);
+                if (sp == null) return null;
+                if (handler.notFoundSprite != null && sp.Pointer == handler.notFoundSprite.Pointer)
+                    return null;
+                return sp;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private static int FindFirstSelectableButtonIndex()
@@ -1312,15 +1428,72 @@ namespace BluePrinceExpansion
             return currentIdx;
         }
 
+        private static bool HasAnyCycleableMoraJaiCorner()
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                if (MoraJaiHouseManager.CanCycleUiCorner(i))
+                    return true;
+            }
+            return false;
+        }
+
+        private static int FindFirstCycleableMoraJaiCorner()
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                if (MoraJaiHouseManager.CanCycleUiCorner(i))
+                    return i;
+            }
+            return -1;
+        }
+
         private static int FindNextCycleableMoraJaiCorner(int start, int step)
         {
+            int baseIdx = start < 0 ? (step > 0 ? 3 : 0) : start;
             for (int i = 1; i <= 4; i++)
             {
-                int cand = ((start + step * i) % 4 + 4) % 4;
+                int cand = ((baseIdx + step * i) % 4 + 4) % 4;
                 if (MoraJaiHouseManager.CanCycleUiCorner(cand))
                     return cand;
             }
-            return Mathf.Clamp(start, 0, 3);
+            return (start >= 0 && MoraJaiHouseManager.CanCycleUiCorner(start)) ? start : -1;
+        }
+
+        private static int StepMoraJaiCornerCursor(int currentCorner, Vector2Int dir)
+        {
+            if (currentCorner < 0 || !MoraJaiHouseManager.CanCycleUiCorner(currentCorner))
+                return FindFirstCycleableMoraJaiCorner();
+
+            // Corner 2x2 grid coordinates: [0=A9(TL)=(0,1), 1=E9(TR)=(1,1), 2=A1(BL)=(0,0), 3=E1(BR)=(1,0)]
+            int curCol = currentCorner & 1;
+            int curRow = currentCorner < 2 ? 1 : 0;
+            Vector2 desired = new Vector2(dir.x, dir.y).normalized;
+
+            int bestCorner = -1;
+            float bestScore = float.MaxValue;
+            for (int c = 0; c < 4; c++)
+            {
+                if (c == currentCorner || !MoraJaiHouseManager.CanCycleUiCorner(c)) continue;
+                int col = c & 1;
+                int row = c < 2 ? 1 : 0;
+                Vector2 delta = new Vector2(col - curCol, row - curRow);
+                float proj = Vector2.Dot(delta, desired);
+                if (proj <= 0.1f) continue;
+                float perp = Mathf.Abs(delta.x * desired.y - delta.y * desired.x);
+                float score = proj + perp * 1.5f;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    bestCorner = c;
+                }
+            }
+
+            if (bestCorner >= 0)
+                return bestCorner;
+
+            int wrapStep = (dir.x > 0 || dir.y < 0) ? +1 : -1;
+            return FindNextCycleableMoraJaiCorner(currentCorner, wrapStep);
         }
 
         private static void AttachMoraJaiInteractiveCorners(RawImage emblemImg, UiButtonBinding invokeBtn, TextMeshProUGUI footerTmp, CanvasGroup rightColumnCg)
@@ -1332,8 +1505,146 @@ namespace BluePrinceExpansion
             _moraJaiRightColumnCg = rightColumnCg;
             _moraJaiHoveredCorner = -1;
             _moraJaiInteractive = _moraJaiEmblemRect != null;
+            _moraJaiPromptCachedControllerState = -1;
+
             if (_moraJaiInteractive)
+            {
                 EnsureMoraJaiCornerMaskMaps(null);
+
+                // Crisp downward caret directly over the currently focused multi-colored corner pane (controller mode)
+                _moraJaiCornerCaretGo = CreateDownCaretMarker("MoraJaiCornerFocusCaret", _moraJaiEmblemRect, new Vector2(22f, 16f), out _moraJaiCornerCaretRect);
+                _moraJaiCornerCaretGo.SetActive(false);
+
+                // Bare native inline prompt below the Mora-Jai charm matching vanilla `[Y] Upgrade Disk` style
+                var promptParent = _moraJaiEmblemRect.parent != null ? _moraJaiEmblemRect.parent : _activeContentRect;
+                var promptGo = CreateUiObject("MoraJaiChangeColorPrompt", promptParent);
+                var promptRt = promptGo.GetComponent<RectTransform>();
+                promptRt.anchorMin = new Vector2(0.5f, 0.5f);
+                promptRt.anchorMax = new Vector2(0.5f, 0.5f);
+                promptRt.pivot = new Vector2(0.5f, 0.5f);
+                promptRt.anchoredPosition = new Vector2(
+                    _moraJaiEmblemRect.anchoredPosition.x,
+                    _moraJaiEmblemRect.anchoredPosition.y - _moraJaiEmblemRect.sizeDelta.y * 0.5f - 34f);
+                promptRt.sizeDelta = new Vector2(300f, 48f);
+
+                var btnGo = CreateUiObject("ButtonIcon", promptRt);
+                var btnRt = btnGo.GetComponent<RectTransform>();
+                btnRt.anchorMin = new Vector2(0.5f, 0.5f);
+                btnRt.anchorMax = new Vector2(0.5f, 0.5f);
+                btnRt.anchoredPosition = new Vector2(-94f, 0f);
+                btnRt.sizeDelta = new Vector2(46f, 46f);
+                _moraJaiChangeColorBtnImg = btnGo.AddComponent<Image>();
+                _moraJaiChangeColorBtnImg.preserveAspect = true;
+                _moraJaiChangeColorBtnImg.raycastTarget = false;
+                _moraJaiChangeColorBtnImg.color = Color.white;
+
+                _moraJaiChangeColorFallbackTmp = CreateCanvasText(
+                    "ButtonFallback",
+                    promptRt,
+                    new Vector2(-94f, 0f),
+                    new Vector2(48f, 42f),
+                    "[Y]",
+                    UiFontKind.Serif,
+                    22f,
+                    Color.white,
+                    TextAlignmentOptions.Center,
+                    FontStyles.Bold,
+                    charSpacing: 1f);
+                _moraJaiChangeColorFallbackTmp.gameObject.SetActive(false);
+
+                var lblShadow = CreateCanvasText(
+                    "LabelShadow",
+                    promptRt,
+                    new Vector2(31.5f, -2.0f),
+                    new Vector2(190f, 38f),
+                    "Change Color",
+                    UiFontKind.Modern1820,
+                    27f,
+                    new Color(0f, 0f, 0f, 0.88f),
+                    TextAlignmentOptions.Left,
+                    FontStyles.Bold,
+                    charSpacing: -0.3f);
+                lblShadow.enableWordWrapping = false;
+
+                var lbl = CreateCanvasText(
+                    "Label",
+                    promptRt,
+                    new Vector2(30f, 0f),
+                    new Vector2(190f, 38f),
+                    "Change Color",
+                    UiFontKind.Modern1820,
+                    27f,
+                    new Color(0.97f, 0.98f, 1.0f, 0.96f),
+                    TextAlignmentOptions.Left,
+                    FontStyles.Bold,
+                    charSpacing: -0.3f);
+                lbl.enableWordWrapping = false;
+
+                _moraJaiChangeColorPromptGo = promptGo;
+                _moraJaiChangeColorPromptGo.SetActive(false);
+
+                _moraJaiControllerCornerCursor = FindFirstCycleableMoraJaiCorner();
+                if (_modalUsingControllerFocus && _moraJaiControllerCornerCursor >= 0)
+                {
+                    _moraJaiHoveredCorner = _moraJaiControllerCornerCursor;
+                    RefreshMoraJaiInspectVisuals(updateTextAndButton: false);
+                }
+                UpdateMoraJaiControllerChrome();
+            }
+        }
+
+        private static void UpdateMoraJaiControllerChrome()
+        {
+            bool showChrome = _moraJaiInteractive &&
+                              !_moraJaiOpeningActive &&
+                              _modalUsingControllerFocus &&
+                              _moraJaiEmblemRect != null &&
+                              _moraJaiControllerCornerCursor >= 0 &&
+                              MoraJaiHouseManager.CanCycleUiCorner(_moraJaiControllerCornerCursor);
+
+            if (_moraJaiCornerCaretGo != null && _moraJaiCornerCaretRect != null)
+            {
+                if (_moraJaiCornerCaretGo.activeSelf != showChrome)
+                    _moraJaiCornerCaretGo.SetActive(showChrome);
+
+                if (showChrome && EnsureMoraJaiCornerMaskMaps(null))
+                {
+                    Rect r = _moraJaiEmblemRect.rect;
+                    Vector2 uvCenter = _moraJaiCornerUvCenters[_moraJaiControllerCornerCursor];
+                    float uvTopY = _moraJaiCornerUvTopY[_moraJaiControllerCornerCursor];
+                    float cx = r.x + uvCenter.x * r.width;
+                    float cy = r.y + uvTopY * r.height + 16f;
+                    _moraJaiCornerCaretRect.anchoredPosition = new Vector2(cx, cy);
+                    _moraJaiCornerCaretGo.transform.SetAsLastSibling();
+                }
+            }
+
+            if (_moraJaiChangeColorPromptGo != null)
+            {
+                if (_moraJaiChangeColorPromptGo.activeSelf != showChrome)
+                    _moraJaiChangeColorPromptGo.SetActive(showChrome);
+
+                if (showChrome)
+                {
+                    var handler = Il2CppBluePrince.Globals.buttonImagesHandler;
+                    int ctrlType = handler != null ? (int)handler.currentControllerType : -1;
+                    int ctrlState = (ExpansionInputService.IsControllerActive() ? 1 : 0) | ((ctrlType + 2) << 1);
+                    if (ctrlState != _moraJaiPromptCachedControllerState)
+                    {
+                        _moraJaiPromptCachedControllerState = ctrlState;
+                        var sp = TryGetNativeButtonSprite(ExpansionInputService.ActionUseItem);
+                        if (_moraJaiChangeColorBtnImg != null)
+                        {
+                            bool hasSprite = sp != null;
+                            _moraJaiChangeColorBtnImg.sprite = sp;
+                            if (_moraJaiChangeColorBtnImg.gameObject.activeSelf != hasSprite)
+                                _moraJaiChangeColorBtnImg.gameObject.SetActive(hasSprite);
+                            if (_moraJaiChangeColorFallbackTmp != null && _moraJaiChangeColorFallbackTmp.gameObject.activeSelf == hasSprite)
+                                _moraJaiChangeColorFallbackTmp.gameObject.SetActive(!hasSprite);
+                        }
+                    }
+                }
+            }
         }
 
         private static void ClearMoraJaiInspectRefs()
@@ -1343,6 +1654,13 @@ namespace BluePrinceExpansion
             _moraJaiInvokeBtn = null;
             _moraJaiFooterTmp = null;
             _moraJaiRightColumnCg = null;
+            _moraJaiCornerCaretGo = null;
+            _moraJaiCornerCaretRect = null;
+            _moraJaiChangeColorPromptGo = null;
+            _moraJaiChangeColorBtnImg = null;
+            _moraJaiChangeColorFallbackTmp = null;
+            _moraJaiPromptCachedControllerState = -1;
+            _moraJaiControllerCornerCursor = -1;
             _moraJaiHoveredCorner = -1;
             _moraJaiInteractive = false;
 
@@ -1386,6 +1704,10 @@ namespace BluePrinceExpansion
 
             _moraJaiInteractive = false;
             _moraJaiHoveredCorner = -1;
+            if (_moraJaiCornerCaretGo != null && _moraJaiCornerCaretGo.activeSelf)
+                _moraJaiCornerCaretGo.SetActive(false);
+            if (_moraJaiChangeColorPromptGo != null && _moraJaiChangeColorPromptGo.activeSelf)
+                _moraJaiChangeColorPromptGo.SetActive(false);
             _activeButtons.Clear();
             _hoveredButton = null;
 
@@ -1733,7 +2055,12 @@ namespace BluePrinceExpansion
         {
             bool btnEn = _moraJaiInvokeBtn != null && _moraJaiInvokeBtn.Enabled;
             string footer = _moraJaiFooterTmp != null ? _moraJaiFooterTmp.text : "";
-            return $"interactive={_moraJaiInteractive} hovered={_moraJaiHoveredCorner} invokeEnabled={btnEn} footer='{footer}'";
+            bool caretOn = _moraJaiCornerCaretGo != null && _moraJaiCornerCaretGo.activeSelf;
+            bool promptOn = _moraJaiChangeColorPromptGo != null && _moraJaiChangeColorPromptGo.activeSelf;
+            string spName = (_moraJaiChangeColorBtnImg != null && _moraJaiChangeColorBtnImg.sprite != null)
+                ? _moraJaiChangeColorBtnImg.sprite.name
+                : "none";
+            return $"interactive={_moraJaiInteractive} hovered={_moraJaiHoveredCorner} ctrlCorner={_moraJaiControllerCornerCursor} caretActive={caretOn} promptActive={promptOn} promptSprite={spName} invokeEnabled={btnEn} footer='{footer}'";
         }
 #endif
 

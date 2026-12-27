@@ -172,6 +172,11 @@ namespace BluePrinceExpansion
                 }
             }
 
+            if (realm == RealmId.Eraja)
+            {
+                InitializeErajaControllerFocus();
+            }
+
             if (realm == RealmId.MoraJai && optionalMoraJaiCorners != null)
             {
                 AttachMoraJaiInteractiveCorners(emblemImg, firstActionBtn, null, rightColCg);
