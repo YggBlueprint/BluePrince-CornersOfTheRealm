@@ -6,6 +6,7 @@ using BluePrinceRooms;
 using HarmonyLib;
 using Il2Cpp;
 using Il2CppHutongGames.PlayMaker;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Il2CppTMPro;
 using UnityEngine;
 using UnityStandardAssets.Characters.FirstPerson;
@@ -15,6 +16,8 @@ namespace BluePrinceExpansion.Chess
 {
     public sealed partial class ExpandedChessManager : IExpansionModule
     {
+        private Il2CppStructArray<RaycastHit> _boardHitBuffer;
+
         // --------------------------------------------------------------------
         // Permanent Unlock Definitions (Entrance Hall Chess Board — Blue & Red)
         // --------------------------------------------------------------------
@@ -782,7 +785,7 @@ namespace BluePrinceExpansion.Chess
                 return;
             }
 
-            // RaycastAll so individual 3D pieces always win over the pedestal/table collider,
+            // RaycastNonAlloc so individual 3D pieces always win over the pedestal/table collider,
             // and non-board solid geometry cleanly blocks click-through.
             string hitRedTrialId = null;
             int hitBluePowerId = 0;
@@ -790,21 +793,24 @@ namespace BluePrinceExpansion.Chess
             float bestDist = float.MaxValue;
             float closestSolidDist = float.MaxValue;
 
+            if (_boardHitBuffer == null)
+                _boardHitBuffer = new Il2CppStructArray<RaycastHit>(32);
+
             var ray = _cachedMainCam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
-            var hits = Physics.RaycastAll(ray, 4.2f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide);
+            int hitCount = Physics.RaycastNonAlloc(ray, _boardHitBuffer, 4.2f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide);
             for (int pass = 0; pass < 2; pass++)
             {
                 if (pass == 1)
                 {
                     if (!string.IsNullOrEmpty(hitRedTrialId) || hitBluePowerId > 0 || !BluePrinceFramework.Interaction.ExpansionInputService.IsControllerActive())
                         break;
-                    hits = Physics.SphereCastAll(ray, 0.22f, 4.2f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide);
+                    hitCount = Physics.SphereCastNonAlloc(ray, 0.22f, _boardHitBuffer, 4.2f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide);
                     closestSolidDist = float.MaxValue;
                 }
 
-                for (int i = 0; i < hits.Length; i++)
+                for (int i = 0; i < hitCount; i++)
                 {
-                    var h = hits[i];
+                    var h = _boardHitBuffer[i];
                     var col = h.collider;
                     var tr = h.transform;
                     if (col == null || tr == null) continue;

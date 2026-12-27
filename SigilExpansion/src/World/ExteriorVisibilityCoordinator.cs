@@ -37,15 +37,34 @@ namespace BluePrinceExpansion.World
 
         // Cached vanilla roots & visibility containers (discovered once per day via O(depth) Transform.Find)
         private bool _sceneDiscovered;
+        private Culler _terrainCuller;
+        private GameObject _driveSectorGo;
+        private Culler _driveSectorExt;
+        private EnvironmentPart _driveSectorEnvPart;
+        private MeshFilter _eastGroundPanelProbeMf;
+        private GameObject _southSectorGo;
+        private Culler _southSectorExt;
+        private GameObject _eastSectorGo;
+        private Culler _eastSectorExt;
+        private GameObject _hideFromHouseGo;
+        private GameObject _mansionEntranceGo;
+        private GameObject _cliffToCullGo;
+        private GameObject _hideFromCampAndStreamGo;
+        private GameObject _cullableFromWestPathGo;
+        private GameObject _cullableFromCliffBridgeGo;
         private GameObject _onlyFromHouseGo;
         private GameObject _ofhDriveBridgeGo;
         private GameObject _ofhDriveBridge1Go;
         private GameObject _onlyFromRoadGo;
         private GameObject _onlyFromGateGo;
+        private GameObject _mansionStaticGo;
         private GameObject _eSideFacadeGo;
-        private readonly GameObject[] _eastFacadeRankMeshes = new GameObject[7]; // ESideFacade/2/Rank2 .. 8/Rank8
+        private readonly GameObject[] _eastFacadeRankSlots = new GameObject[9]; // ESideFacade/1 .. 9
+        private readonly GameObject[] _eastFacadeRankMeshes = new GameObject[8]; // ESideFacade/1/Rank1 .. 8/Rank8
         private GameObject _eastFacadeRank9Go;
         private GameObject _nonEntranceGo;
+        private GameObject _mansionLeftGo;
+        private GameObject _mansionRightGo;
         private PlayMakerFSM _houseColliderFsm;
 
         private GameObject _courtCliffGo;
@@ -125,6 +144,9 @@ namespace BluePrinceExpansion.World
         // Visibility state flags
         private bool _forcedOnlyFromHouse;
         private bool _forcedESideFacade;
+        private bool _forcedDriveSectorExt;
+        private bool _forcedSouthSectorExt;
+        private bool _forcedEastSectorExt;
         private bool _hidOnlyFromRoad;
         private bool _hidOnlyFromGate;
         private bool _hidEastFacadeRank9;
@@ -150,6 +172,7 @@ namespace BluePrinceExpansion.World
         private float _dayStartedAt;
         private float _nextSlowTick;
         private float _nextCourtCliffStreamRetry;
+        private float _nextDriveSectorStreamRetry;
 
         public static bool IsPlayerInOrindianRuins => _instance != null && _instance._playerInOrindianRuins;
         public static bool IsCourtCliffActive => _instance != null && _instance._courtCliffGo != null && _instance._courtCliffGo.activeInHierarchy;
@@ -251,15 +274,34 @@ namespace BluePrinceExpansion.World
         public void OnNewDay(int dayNumber)
         {
             _sceneDiscovered = false;
+            _terrainCuller = null;
+            _driveSectorGo = null;
+            _driveSectorExt = null;
+            _driveSectorEnvPart = null;
+            _eastGroundPanelProbeMf = null;
+            _southSectorGo = null;
+            _southSectorExt = null;
+            _eastSectorGo = null;
+            _eastSectorExt = null;
+            _hideFromHouseGo = null;
+            _mansionEntranceGo = null;
+            _cliffToCullGo = null;
+            _hideFromCampAndStreamGo = null;
+            _cullableFromWestPathGo = null;
+            _cullableFromCliffBridgeGo = null;
             _onlyFromHouseGo = null;
             _ofhDriveBridgeGo = null;
             _ofhDriveBridge1Go = null;
             _onlyFromRoadGo = null;
             _onlyFromGateGo = null;
+            _mansionStaticGo = null;
             _eSideFacadeGo = null;
+            Array.Clear(_eastFacadeRankSlots, 0, _eastFacadeRankSlots.Length);
             Array.Clear(_eastFacadeRankMeshes, 0, _eastFacadeRankMeshes.Length);
             _eastFacadeRank9Go = null;
             _nonEntranceGo = null;
+            _mansionLeftGo = null;
+            _mansionRightGo = null;
             _houseColliderFsm = null;
 
             _courtCliffGo = null;
@@ -300,6 +342,9 @@ namespace BluePrinceExpansion.World
 
             _forcedOnlyFromHouse = false;
             _forcedESideFacade = false;
+            _forcedDriveSectorExt = false;
+            _forcedSouthSectorExt = false;
+            _forcedEastSectorExt = false;
             _hidOnlyFromRoad = false;
             _hidOnlyFromGate = false;
             _hidEastFacadeRank9 = false;
@@ -326,6 +371,7 @@ namespace BluePrinceExpansion.World
             _dayStartedAt = now;
             _nextSlowTick = now + 0.43f; // Staggered prime offset (Pergola=0.40s/0.30s, Belvedere=0.53s/0.37s)
             _nextCourtCliffStreamRetry = 0f;
+            _nextDriveSectorStreamRetry = 0f;
         }
 
         public void OnUpdate()
@@ -377,6 +423,47 @@ namespace BluePrinceExpansion.World
             Transform terrainTf = terrainRoot.transform;
 
             _sceneDiscovered = true;
+            _terrainCuller = terrainRoot.GetComponent<Culler>();
+
+            var dsTr = terrainTf.Find("DRIVE SECTOR");
+            if (dsTr != null)
+            {
+                _driveSectorGo = dsTr.gameObject;
+                _driveSectorExt = _driveSectorGo.GetComponent<ExternalObjects>() ?? _driveSectorGo.GetComponent<Culler>();
+                _driveSectorEnvPart = _driveSectorGo.GetComponent<EnvironmentPart>();
+                var hfhTr = dsTr.Find("HIDE FROM HOUSE");
+                _hideFromHouseGo = hfhTr != null ? hfhTr.gameObject : null;
+            }
+
+            var ssTr = terrainTf.Find("SOUTH SECTOR");
+            if (ssTr != null)
+            {
+                _southSectorGo = ssTr.gameObject;
+                _southSectorExt = _southSectorGo.GetComponent<ExternalObjects>() ?? _southSectorGo.GetComponent<Culler>();
+                var meTr = ssTr.Find("mansion Entrance");
+                _mansionEntranceGo = meTr != null ? meTr.gameObject : null;
+                var ctcTr = ssTr.Find("_CLIFF AREA/_CLIFF TO CULL");
+                if (ctcTr != null)
+                {
+                    _cliffToCullGo = ctcTr.gameObject;
+                    var hfcsTr = ctcTr.Find("HIDE FROM CAMP & STREAM");
+                    _hideFromCampAndStreamGo = hfcsTr != null ? hfcsTr.gameObject : null;
+                }
+                var cfwpTr = ssTr.Find("_MAIN AREA/_CULLABLE - main area/CULLABLE FROM WEST PATH");
+                if (cfwpTr != null)
+                {
+                    _cullableFromWestPathGo = cfwpTr.gameObject;
+                    var cfcbTr = cfwpTr.Find("CULLABLE FROM DRIVE/CULLABLE FROM CLIFF & BRIDGE");
+                    _cullableFromCliffBridgeGo = cfcbTr != null ? cfcbTr.gameObject : null;
+                }
+            }
+
+            var esTr = terrainTf.Find("EAST SECTOR");
+            if (esTr != null)
+            {
+                _eastSectorGo = esTr.gameObject;
+                _eastSectorExt = _eastSectorGo.GetComponent<ExternalObjects>() ?? _eastSectorGo.GetComponent<Culler>();
+            }
 
             var ofhTr = terrainTf.Find("DRIVE SECTOR/ALWAYS ON/ONLY FROM HOUSE");
             _onlyFromHouseGo = ofhTr != null ? ofhTr.gameObject : null;
@@ -394,6 +481,8 @@ namespace BluePrinceExpansion.World
                         {
                             var meshTr = slotTr.Find($"GroundPanel {rank}c Mesh");
                             _eastGroundPanelMeshes[rank - 2] = meshTr != null ? meshTr.gameObject : null;
+                            if (rank == 4 && meshTr != null)
+                                _eastGroundPanelProbeMf = meshTr.GetComponent<MeshFilter>();
                         }
                     }
                 }
@@ -410,20 +499,34 @@ namespace BluePrinceExpansion.World
             var mansionRoot = GameObject.Find("/THE MANSION");
             if (mansionRoot != null)
             {
+                var staticTr = mansionRoot.transform.Find("_STATIC - mansion");
+                _mansionStaticGo = staticTr != null ? staticTr.gameObject : null;
                 var esfTr = mansionRoot.transform.Find("_STATIC - mansion/ESideFacade");
                 _eSideFacadeGo = esfTr != null ? esfTr.gameObject : null;
                 if (esfTr != null)
                 {
-                    for (int rank = 2; rank <= 8; rank++)
+                    for (int rank = 1; rank <= 9; rank++)
                     {
-                        var rankTr = esfTr.Find($"{rank}/Rank{rank}");
-                        _eastFacadeRankMeshes[rank - 2] = rankTr != null ? rankTr.gameObject : null;
+                        var slotTr = esfTr.Find($"{rank}");
+                        _eastFacadeRankSlots[rank - 1] = slotTr != null ? slotTr.gameObject : null;
+                        if (rank <= 8)
+                        {
+                            var rankTr = slotTr != null ? slotTr.Find($"Rank{rank}") : null;
+                            _eastFacadeRankMeshes[rank - 1] = rankTr != null ? rankTr.gameObject : null;
+                        }
                     }
                 }
                 var r9East = mansionRoot.transform.Find("_STATIC - mansion/ESideFacade/9/Rank9");
                 _eastFacadeRank9Go = r9East != null ? r9East.gameObject : null;
                 var nonEnt = mansionRoot.transform.Find("_STATIC - mansion/NonEntrance");
                 _nonEntranceGo = nonEnt != null ? nonEnt.gameObject : null;
+                if (nonEnt != null)
+                {
+                    var leftTr = nonEnt.Find("BP Mansion Standard - LEFT");
+                    _mansionLeftGo = leftTr != null ? leftTr.gameObject : null;
+                    var rightTr = nonEnt.Find("BP Mansion Standard - RIGHT");
+                    _mansionRightGo = rightTr != null ? rightTr.gameObject : null;
+                }
             }
 
             var ccTf = terrainTf.Find("EAST SECTOR/_COURT CLIFF");
@@ -1136,9 +1239,66 @@ namespace BluePrinceExpansion.World
             return p.y > -3.5f && p.x >= 9.8f && p.x <= 59.75f && p.z >= 9.8f && p.z <= 99.75f;
         }
 
+        private static bool IsInsideRoom46Interior(Vector3 p)
+        {
+            return p.y > -1.5f && p.y < 5.5f && p.x >= 30.2f && p.x <= 39.8f && p.z >= 99.75f && p.z <= 109.55f;
+        }
+
+        private static void SyncGridManagerToExteriorIfStuck()
+        {
+            var gm = GridManager.Instance;
+            if (gm == null || gm.CurrentState != GridState.NORMAL) return;
+            if (!gm.IsPlayerOutside || gm.IsPlayerActuallyOutside) return;
+
+            try
+            {
+                var entranceRoom = gm.GetRoom(2, 0);
+                if (entranceRoom != null)
+                {
+                    gm._lastRoomCoordinate = new Vector2Int(2, 0);
+                    gm.LastRoom = entranceRoom;
+                    gm._wasPlayerOutside = false;
+                }
+                gm.EnableAllExterior(true);
+                CollisionTrigger.EnvironmentChangeAction?.Invoke(false);
+                ExpansionCore.DebugInfo("[ExteriorVisibility] Synced GridManager from indoor-exit wait state to canonical outdoor state (IsPlayerActuallyOutside).");
+            }
+            catch (Exception ex)
+            {
+                ExpansionCore.Log.Warning($"[ExteriorVisibility] SyncGridManagerToExteriorIfStuck note: {ex.Message}");
+            }
+        }
+
+        private static void ForceSectorCullerOn(Culler culler, ref bool forcedFlag)
+        {
+            if (culler == null) return;
+            if (culler.CullingType != CullingState.Forced_on || !culler._last_enabled)
+            {
+                culler.CullingType = CullingState.Forced_on;
+                try { culler.TurnOn(); } catch { }
+                forcedFlag = true;
+            }
+        }
+
+        private static void ReleaseForcedSectorCuller(Culler culler, ref bool forcedFlag)
+        {
+            if (!forcedFlag) return;
+            forcedFlag = false;
+            if (culler == null) return;
+            if (culler.CullingType == CullingState.Forced_on)
+            {
+                culler.CullingType = CullingState.Auto;
+                try { culler.AutoBehaviour(); } catch { }
+            }
+        }
+
         private void UpdateEastAndFacadeVisibility(Vector3 p)
         {
+            if (BluePrinceFramework.World.MountHollyManorZone.Instance.IsIsolated)
+                return;
+
             bool inManorInterior = IsInsideManorInterior(p) || _insideEastSecretGarden;
+            bool insideRoom46 = IsInsideRoom46Interior(p);
 
             // 1. ONLY FROM ROAD (hidden inside gardens; fake East Garden proxy tris are stripped by EastGardenPergolaController)
             //    & ONLY FROM GATE (vanilla proxy for East Garden trees when ONLY FROM HOUSE is OFF — keep hidden across
@@ -1162,6 +1322,98 @@ namespace BluePrinceExpansion.World
                 (p.y > -4.5f && p.x >= 59.8f && p.x <= 78.5f && p.z >= -18.0f && p.z <= 112.0f) ||
                 (p.y > -4.5f && p.x >= 8.0f && p.x <= 78.5f && p.z >= 99.8f && p.z <= 122.0f));
             bool inEastApproachOrGardens = inGardens || nearFrontGroundsOrGarden;
+
+            // 1b. Surface Exterior Recovery (Belvedere -> East Garden -> Front Driveway):
+            //     Walking out of the Manor via Room 46 or a Rank 9 Tunnel into the Belvedere and then into the East Garden
+            //     bypasses Entrance Hall's `Exiting House Box` / `Cull - Entrance/ON Box`, leaves `46 Cull - terrain`'s
+            //     `Out 2` setting `/TERRAIN` Culler to `Auto` (instead of day-start `Forced_on`), and leaves `DRIVE SECTOR`'s
+            //     edge-triggered `EnvironmentPart` (which streams `GroundPanel 2c..8c Mesh` — the East Garden floor!) and
+            //     `DRIVE SECTOR` / `SOUTH SECTOR` / `EAST SECTOR` `ExternalObjects` unloaded/culled, alongside disabled
+            //     `mansion Entrance` / `NonEntrance` / `_CLIFF TO CULL` / `HIDE FROM HOUSE`.
+            //     Strictly gated to `p.y > -3.5f && !inManorInterior && !insideRoom46` so South Basement (`Y <= -3.5`),
+            //     Manor interior, and Room 46 (`46 Cull - terrain`) are never disturbed.
+            bool inSurfaceExteriorEnvelope = !inManorInterior && !insideRoom46 && !inEastGroundsOrCampsite && (p.y > -3.5f) && (
+                inGardens ||
+                inSurfaceFrontGrounds ||
+                (p.x >= 59.8f && p.x <= 78.5f && p.z >= -18.0f && p.z <= 112.0f) ||
+                (p.x >= 8.0f && p.x <= 78.5f && p.z >= 99.8f && p.z <= 122.0f));
+
+            if (inSurfaceExteriorEnvelope)
+            {
+                // If the player exited the Manor through Room 46 / Belvedere / Rank 9 Tunnel instead of
+                // Entrance Hall's front steps, GridManager remains stuck in IsWaitingForNextRoom=true /
+                // IsPlayerActuallyOutside=false (with _lastRoomCoordinate=(2,8) Antechamber or Rank 9),
+                // leaving ALL 5 ExternalObjects sectors (DRIVE/SOUTH/EAST/WEST/_NORTH EAST) culled off
+                // and _onlyForOutside Addressables CollisionTriggers disarmed even after reaching East Garden
+                // or walking out onto Front Driveway / West Path!
+                // Re-anchoring _lastRoomCoordinate to Entrance Hall (2,0) with _wasPlayerOutside=false lets
+                // GridManager's own StateTick() execute its canonical outside transition cleanly once.
+                SyncGridManagerToExteriorIfStuck();
+
+                if (terrainRoot != null && !terrainRoot.activeSelf)
+                    terrainRoot.SetActive(true);
+                if (_terrainCuller != null && (_terrainCuller.CullingType != CullingState.Forced_on || !_terrainCuller._last_enabled))
+                {
+                    _terrainCuller.CullingType = CullingState.Forced_on;
+                    try { _terrainCuller.TurnOn(); } catch { }
+                }
+
+                if (_driveSectorGo != null && !_driveSectorGo.activeSelf)
+                    _driveSectorGo.SetActive(true);
+                ForceSectorCullerOn(_driveSectorExt, ref _forcedDriveSectorExt);
+
+                // Pre-stream DRIVE SECTOR Addressables meshes (GroundPanel 2c..8c East Garden floor, Stone Arbor, SIDE GRASS)
+                // whenever unloaded by GridManager's edge logic (e.g. arriving via Room 46 / Belvedere from North edge)
+                bool needsDriveStream = _driveSectorEnvPart != null &&
+                    (!_driveSectorEnvPart.IsSet ||
+                     (_eastGroundPanelProbeMf != null && _eastGroundPanelProbeMf.sharedMesh == null));
+                if (needsDriveStream && Time.unscaledTime >= _nextDriveSectorStreamRetry)
+                {
+                    _nextDriveSectorStreamRetry = Time.unscaledTime + 2.0f;
+                    try { AddressablesManager.Instance?.SetEnvironmentMeshes(_driveSectorEnvPart); }
+                    catch { }
+                }
+
+                if (_southSectorGo != null && !_southSectorGo.activeSelf)
+                    _southSectorGo.SetActive(true);
+                ForceSectorCullerOn(_southSectorExt, ref _forcedSouthSectorExt);
+
+                if (_eastSectorGo != null && !_eastSectorGo.activeSelf)
+                    _eastSectorGo.SetActive(true);
+                ForceSectorCullerOn(_eastSectorExt, ref _forcedEastSectorExt);
+
+                // Ensure full exterior Manor house shell & front Entrance wing are active (repairs `Cull - Entrance/OFF Box`
+                // and bypassed `House Collider` / `Cull - Cliff Area` triggers when exiting through Belvedere)
+                if (_mansionStaticGo != null && !_mansionStaticGo.activeSelf)
+                    _mansionStaticGo.SetActive(true);
+                if (_nonEntranceGo != null && !_nonEntranceGo.activeSelf)
+                    _nonEntranceGo.SetActive(true);
+                if (_mansionLeftGo != null && !_mansionLeftGo.activeSelf)
+                    _mansionLeftGo.SetActive(true);
+                if (_mansionRightGo != null && !_mansionRightGo.activeSelf)
+                    _mansionRightGo.SetActive(true);
+                if (_mansionEntranceGo != null && !_mansionEntranceGo.activeSelf)
+                    _mansionEntranceGo.SetActive(true);
+                if (_hideFromHouseGo != null && !_hideFromHouseGo.activeSelf)
+                    _hideFromHouseGo.SetActive(true);
+                if (_cliffToCullGo != null && !_cliffToCullGo.activeSelf)
+                    _cliffToCullGo.SetActive(true);
+                if (_hideFromCampAndStreamGo != null && !_hideFromCampAndStreamGo.activeSelf)
+                    _hideFromCampAndStreamGo.SetActive(true);
+                if (_cullableFromWestPathGo != null && !_cullableFromWestPathGo.activeSelf)
+                    _cullableFromWestPathGo.SetActive(true);
+                if (_cullableFromCliffBridgeGo != null && !_cullableFromCliffBridgeGo.activeSelf)
+                    _cullableFromCliffBridgeGo.SetActive(true);
+
+                // Keep East Garden GroundPanels 2c..8c active even when no East-wing Secret Garden is drafted
+                SyncEastGroundPanelsForCurrentMode();
+            }
+            else if (_forcedDriveSectorExt || _forcedSouthSectorExt || _forcedEastSectorExt)
+            {
+                ReleaseForcedSectorCuller(_driveSectorExt, ref _forcedDriveSectorExt);
+                ReleaseForcedSectorCuller(_southSectorExt, ref _forcedSouthSectorExt);
+                ReleaseForcedSectorCuller(_eastSectorExt, ref _forcedEastSectorExt);
+            }
 
             if (_onlyFromRoadGo != null)
             {
@@ -1202,11 +1454,11 @@ namespace BluePrinceExpansion.World
             // 2. Manor East exterior facade (/THE MANSION/_STATIC - mansion/ESideFacade) active strictly outside
             //    the Manor interior: South Front Driveway approach (Z < 9.8), Pergola, East Garden & East-North Cove.
             //    All 9 ESideFacade rank meshes extend into X[38.96..61.79], so ESideFacade must NEVER activate indoors!
+            bool inEastApproachOrCove = !inManorInterior && (p.y > -3.5f) && (
+                (p.x >= 48.0f && p.x <= 77.2f && p.z >= -18.0f && p.z < 9.8f) ||
+                (p.x >= 59.8f && p.x <= 77.2f && p.z >= -18.0f && p.z <= 112.0f));
             if (_eSideFacadeGo != null)
             {
-                bool inEastApproachOrCove = !inManorInterior && (p.y > -3.5f) && (
-                    (p.x >= 48.0f && p.x <= 77.2f && p.z >= -18.0f && p.z < 9.8f) ||
-                    (p.x >= 59.8f && p.x <= 77.2f && p.z >= -18.0f && p.z <= 110.0f));
                 if (inEastApproachOrCove)
                 {
                     if (!_eSideFacadeGo.activeSelf)
@@ -1216,8 +1468,14 @@ namespace BluePrinceExpansion.World
                     }
                     // Vanilla /THE MANSION/FACADE ENGINE (Facade 5) disables ESideFacade/{rank}/Rank{rank}
                     // alongside GroundPanel {rank}c whenever Secret Garden is drafted on East Wing Ranks 2..8.
-                    // Because East Garden suppresses Secret Garden's visuals outside, keep all Rank 2..8
-                    // exterior facade meshes active while outside so the Manor East wall never has a skybox hole!
+                    // Because East Garden suppresses Secret Garden's visuals outside, keep all Rank 1..9
+                    // exterior facade slots & Rank 1..8 meshes active while outside so the Manor East wall never has a skybox hole!
+                    for (int i = 0; i < _eastFacadeRankSlots.Length; i++)
+                    {
+                        var slotGo = _eastFacadeRankSlots[i];
+                        if (slotGo != null && !slotGo.activeSelf)
+                            slotGo.SetActive(true);
+                    }
                     for (int i = 0; i < _eastFacadeRankMeshes.Length; i++)
                     {
                         var rankGo = _eastFacadeRankMeshes[i];
@@ -1235,7 +1493,9 @@ namespace BluePrinceExpansion.World
                 }
             }
 
-            // 3. Hide backface-culled East Rank 9 facade shell (House09) strictly while inside Belvedere
+            // 3. Hide backface-culled East Rank 9 facade shell (House09) strictly while inside Belvedere;
+            //    always ensure it is active in East Approach / Cove / East Garden so walking out of Belvedere
+            //    never leaves Rank 9 of the East facade missing even if it was inactive on entry!
             if (_eastFacadeRank9Go != null)
             {
                 bool insideBelvedere = p.y > -2.0f && p.x >= 8.5f && p.x <= 59.8f && p.z >= 99.6f && p.z <= 122.5f;
@@ -1248,6 +1508,12 @@ namespace BluePrinceExpansion.World
                     }
                     if (_eastFacadeRank9Go.activeSelf)
                         _eastFacadeRank9Go.SetActive(false);
+                }
+                else if (inEastApproachOrCove)
+                {
+                    if (!_eastFacadeRank9Go.activeSelf)
+                        _eastFacadeRank9Go.SetActive(true);
+                    _hidEastFacadeRank9 = false;
                 }
                 else if (_hidEastFacadeRank9)
                 {
@@ -1297,6 +1563,9 @@ namespace BluePrinceExpansion.World
         // --------------------------------------------------------------------
         private void UpdateCliffsideAndSectorVisibility(Vector3 p)
         {
+            if (BluePrinceFramework.World.MountHollyManorZone.Instance.IsIsolated)
+                return;
+
             // Distinguish Blackbridge Grotto / Orindian Ruins Overlook visitors (X >= 74) from Garden explorers (X <= 73.5, ground Y < 2.20)
             // so standing on the western edge of the elevated Overlook floor (Y ~ 2.69) never flips _playerInOrindianRuins off!
             // Between Z[14.5..48] (Blackbridge Grotto hall & tunnel), sync _playerInOrindianRuins directly with vanilla's
@@ -1570,10 +1839,20 @@ namespace BluePrinceExpansion.World
             sb.Append("HouseColliderCalibrated=").Append(inst._calCullGridHouse).Append(';');
             sb.Append("HouseColliderState=").Append(inst._houseColliderFsm != null ? (inst._houseColliderFsm.ActiveStateName ?? "?") : "Null").Append(';');
             AppendActive(sb, "TERRAIN", ExpansionSceneCache.GetTerrainRoot());
+            AppendCuller(sb, "TerrainCuller", inst._terrainCuller);
+            AppendCuller(sb, "DriveSectorExt", inst._driveSectorExt);
+            sb.Append("DriveSectorEnvSet=").Append(inst._driveSectorEnvPart != null ? (inst._driveSectorEnvPart.IsSet ? "True" : "False") : "Null").Append(';');
+            sb.Append("GP4cMesh=").Append(inst._eastGroundPanelProbeMf != null && inst._eastGroundPanelProbeMf.sharedMesh != null ? "Loaded" : "Null").Append(';');
+            AppendCuller(sb, "SouthSectorExt", inst._southSectorExt);
+            AppendCuller(sb, "EastSectorExt", inst._eastSectorExt);
+            AppendActive(sb, "MansionStatic", inst._mansionStaticGo);
+            AppendActive(sb, "MansionEntrance", inst._mansionEntranceGo);
             AppendActive(sb, "NonEntrance", inst._nonEntranceGo);
             AppendActive(sb, "ESideFacade", inst._eSideFacadeGo);
             AppendActive(sb, "ESideFacadeRank9", inst._eastFacadeRank9Go);
             AppendActive(sb, "ONLY_FROM_HOUSE", inst._onlyFromHouseGo);
+            AppendActive(sb, "HIDE_FROM_HOUSE", inst._hideFromHouseGo);
+            AppendActive(sb, "CLIFF_TO_CULL", inst._cliffToCullGo);
             AppendActive(sb, "OFH_DRIVE_BRIDGE1", inst._ofhDriveBridge1Go);
             AppendActive(sb, "ONLY_FROM_ROAD", inst._onlyFromRoadGo);
             AppendActive(sb, "ONLY_FROM_GATE", inst._onlyFromGateGo);
@@ -1594,6 +1873,16 @@ namespace BluePrinceExpansion.World
         {
             sb.Append(key).Append('=');
             sb.Append(go != null ? (go.activeInHierarchy ? "True" : "False") : "Null");
+            sb.Append(';');
+        }
+
+        private static void AppendCuller(StringBuilder sb, string key, Culler culler)
+        {
+            sb.Append(key).Append('=');
+            if (culler == null)
+                sb.Append("Null");
+            else
+                sb.Append(culler.CullingType).Append('/').Append(culler._last_enabled ? "On" : "Off");
             sb.Append(';');
         }
     }

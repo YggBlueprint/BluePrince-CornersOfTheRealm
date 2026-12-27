@@ -8,6 +8,7 @@ using BluePrinceRooms;
 using HarmonyLib;
 using Il2Cpp;
 using Il2CppHutongGames.PlayMaker;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Il2CppTMPro;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -58,6 +59,7 @@ namespace BluePrinceExpansion
         private const string VanillaIvoryDiceTemplatePath = "You Found Text/You Found Ivory Dice/Mag Anchor/IVORY DICE/Ivory Dice";
         private const string VanillaIvoryDiceFallbackPath = "You Found Text/You Found Ivory Die/Mag Anchor/IVORY DICE/Ivory Dice";
         private const float BasinDieLocalSize = 0.036f;
+        private Il2CppStructArray<RaycastHit> _chapelHitBuffer;
         private const string MiniShrineAddressablesKey = "Assets/Fury Studios/Modified Terrains/Meshes/WEST SECTOR.asset";
         private static Mesh _cachedMiniShrineMainMesh;
         private static Mesh _cachedMiniShrineHullMesh;
@@ -1770,25 +1772,28 @@ namespace BluePrinceExpansion
                 return false;
             }
 
+            if (_chapelHitBuffer == null)
+                _chapelHitBuffer = new Il2CppStructArray<RaycastHit>(32);
+
             var ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
-            var hits = Physics.RaycastAll(ray, 4.0f, ~0, QueryTriggerInteraction.Collide);
+            int hitCount = Physics.RaycastNonAlloc(ray, _chapelHitBuffer, 4.0f, ~0, QueryTriggerInteraction.Collide);
             for (int pass = 0; pass < 2; pass++)
             {
                 if (pass == 1)
                 {
                     if (!BluePrinceFramework.Interaction.ExpansionInputService.IsControllerActive()) break;
-                    hits = Physics.SphereCastAll(ray, 0.24f, 4.2f, ~0, QueryTriggerInteraction.Collide);
+                    hitCount = Physics.SphereCastNonAlloc(ray, 0.24f, _chapelHitBuffer, 4.2f, ~0, QueryTriggerInteraction.Collide);
                 }
-                if (hits == null || hits.Length == 0) continue;
+                if (hitCount <= 0) continue;
 
                 float bestShrineDist = float.MaxValue;
                 float closestSolidDist = float.MaxValue;
                 Collider matchedCol = null;
-                for (int i = 0; i < hits.Length; i++)
+                for (int i = 0; i < hitCount; i++)
                 {
-                    var col = hits[i].collider;
+                    var col = _chapelHitBuffer[i].collider;
                     if (col == null) continue;
-                    float d = hits[i].distance;
+                    float d = _chapelHitBuffer[i].distance;
 
                     bool isShrine = false;
                     for (var t = col.transform; t != null; t = t.parent)
@@ -1838,27 +1843,30 @@ namespace BluePrinceExpansion
                 return false;
             }
 
-            // Use RaycastAll so invisible Chapel room/audio triggers never swallow aiming at the Turtle Bowl or altar!
+            // Use RaycastNonAlloc so invisible Chapel room/audio triggers never swallow aiming at the Turtle Bowl or altar!
+            if (_chapelHitBuffer == null)
+                _chapelHitBuffer = new Il2CppStructArray<RaycastHit>(32);
+
             var ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
-            var hits = Physics.RaycastAll(ray, 4.2f, ~0, QueryTriggerInteraction.Collide);
+            int hitCount = Physics.RaycastNonAlloc(ray, _chapelHitBuffer, 4.2f, ~0, QueryTriggerInteraction.Collide);
             for (int pass = 0; pass < 2; pass++)
             {
                 if (pass == 1)
                 {
                     if (!BluePrinceFramework.Interaction.ExpansionInputService.IsControllerActive()) break;
-                    hits = Physics.SphereCastAll(ray, 0.24f, 4.4f, ~0, QueryTriggerInteraction.Collide);
+                    hitCount = Physics.SphereCastNonAlloc(ray, 0.24f, _chapelHitBuffer, 4.4f, ~0, QueryTriggerInteraction.Collide);
                 }
-                if (hits == null || hits.Length == 0) continue;
+                if (hitCount <= 0) continue;
 
                 float bestAltarDist = float.MaxValue;
                 float closestSolidDist = float.MaxValue;
                 Collider matchedCol = null;
 
-                for (int i = 0; i < hits.Length; i++)
+                for (int i = 0; i < hitCount; i++)
                 {
-                    var col = hits[i].collider;
+                    var col = _chapelHitBuffer[i].collider;
                     if (col == null) continue;
-                    float d = hits[i].distance;
+                    float d = _chapelHitBuffer[i].distance;
 
                     bool isAltarHit = false;
                     for (var t = col.transform; t != null; t = t.parent)

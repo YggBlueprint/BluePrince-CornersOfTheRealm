@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using BluePrinceRooms;
 using HarmonyLib;
 using Il2Cpp;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
@@ -183,6 +184,7 @@ namespace BluePrinceExpansion.World
         private Collider _stickyTargetCol;
         private string _stickyHitName;
         private int _stickyLastFrame = -1;
+        private Il2CppStructArray<RaycastHit> _hitBuffer;
 
         public void Initialize(HarmonyLib.Harmony harmony)
         {
@@ -1093,7 +1095,10 @@ namespace BluePrinceExpansion.World
             float closestSolidDist = float.MaxValue;
             float closestOtherClickableDist = float.MaxValue;
 
-            var hits = Physics.RaycastAll(ray, 4.2f, ~0, QueryTriggerInteraction.Collide);
+            if (_hitBuffer == null)
+                _hitBuffer = new Il2CppStructArray<RaycastHit>(32);
+
+            int hitCount = Physics.RaycastNonAlloc(ray, _hitBuffer, 4.2f, ~0, QueryTriggerInteraction.Collide);
             bool usedSpherePass = false;
             for (int pass = 0; pass < 2; pass++)
             {
@@ -1101,18 +1106,18 @@ namespace BluePrinceExpansion.World
                 {
                     if (target != null || !BluePrinceFramework.Interaction.ExpansionInputService.IsControllerActive())
                         break;
-                    hits = Physics.SphereCastAll(ray, 0.24f, 4.2f, ~0, QueryTriggerInteraction.Collide);
+                    hitCount = Physics.SphereCastNonAlloc(ray, 0.24f, _hitBuffer, 4.2f, ~0, QueryTriggerInteraction.Collide);
                     closestSolidDist = float.MaxValue;
                     closestOtherClickableDist = float.MaxValue;
                     usedSpherePass = true;
                 }
-                if (hits == null || hits.Length == 0) continue;
+                if (hitCount <= 0) continue;
 
-                for (int i = 0; i < hits.Length; i++)
+                for (int i = 0; i < hitCount; i++)
                 {
-                    var col = hits[i].collider;
+                    var col = _hitBuffer[i].collider;
                     if (col == null) continue;
-                    float d = hits[i].distance;
+                    float d = _hitBuffer[i].distance;
 
                     Transform matchedTf = null;
                     string matchedName = null;

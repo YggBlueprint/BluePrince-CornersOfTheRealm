@@ -5,6 +5,7 @@ using BluePrinceFramework.Interaction;
 using BluePrinceFramework.UI;
 using BluePrinceRooms;
 using Il2Cpp;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Il2CppTMPro;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -55,6 +56,7 @@ namespace BluePrinceExpansion.World
         private const string ForgeCrestSkipObjects = "CrestSilkCord,CrestTasselCollar,CrestSilkTassel";
         private const string DialsAtlasRes = "BluePrinceExpansion.Props.furnace_dials_atlas.png";
         private const string VeiledScriptRes = "BluePrinceExpansion.Props.furnace_tablet_veiled.png";
+        private static Il2CppStructArray<RaycastHit> _targetHitBuffer;
 
         // Solution indices matching gen_rosewary_furnace_textures.py (5 rows x 8 cols; Col 0 = EMPTY on ALL 5 dials!):
         //   Row 0 (Planetarium): 4 = Rogue Moon
@@ -2157,25 +2159,28 @@ namespace BluePrinceExpansion.World
             if ((cam.transform.position - targetRoot.position).sqrMagnitude > (maxDist + 1.5f) * (maxDist + 1.5f))
                 return false;
 
+            if (_targetHitBuffer == null)
+                _targetHitBuffer = new Il2CppStructArray<RaycastHit>(32);
+
             var ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
-            var hits = Physics.RaycastAll(ray, maxDist, ~0, QueryTriggerInteraction.Collide);
+            int hitCount = Physics.RaycastNonAlloc(ray, _targetHitBuffer, maxDist, ~0, QueryTriggerInteraction.Collide);
             for (int pass = 0; pass < 2; pass++)
             {
                 if (pass == 1)
                 {
                     if (!ExpansionInputService.IsControllerActive()) break;
-                    hits = Physics.SphereCastAll(ray, 0.22f, maxDist, ~0, QueryTriggerInteraction.Collide);
+                    hitCount = Physics.SphereCastNonAlloc(ray, 0.22f, _targetHitBuffer, maxDist, ~0, QueryTriggerInteraction.Collide);
                 }
-                if (hits == null || hits.Length == 0) continue;
+                if (hitCount <= 0) continue;
 
                 float bestTarget = float.MaxValue;
                 float closestSolid = float.MaxValue;
                 Collider matchedCol = null;
-                for (int i = 0; i < hits.Length; i++)
+                for (int i = 0; i < hitCount; i++)
                 {
-                    var c = hits[i].collider;
+                    var c = _targetHitBuffer[i].collider;
                     if (c == null || c == ignoreCollider) continue;
-                    float d = hits[i].distance;
+                    float d = _targetHitBuffer[i].distance;
                     bool match = false;
                     for (var t = c.transform; t != null; t = t.parent)
                     {

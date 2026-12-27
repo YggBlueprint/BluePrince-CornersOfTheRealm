@@ -1055,7 +1055,7 @@ namespace BluePrinceExpansion.World
             AddBoxCollider(valetColRoot.transform, "Furn_BedroomDresser",   new Vector3(+2.58f, 9.42f, 64.02f), new Vector3(1.42f, 1.12f, 0.54f));
             AddBoxCollider(valetColRoot.transform, "Furn_BedroomWardrobe",  new Vector3(-3.10f, 9.96f, 59.35f), new Vector3(0.68f, 2.20f, 1.56f));
             AddBoxCollider(valetColRoot.transform, "Furn_BedroomDesk",      new Vector3(+2.88f, 9.36f, 61.10f), new Vector3(0.86f, 1.00f, 2.24f));
-            AddBoxCollider(valetColRoot.transform, "Furn_BedroomBookshelf", new Vector3(-1.52f, 9.90f, 56.60f), new Vector3(1.18f, 2.08f, 0.50f));
+            AddBoxCollider(valetColRoot.transform, "Furn_BedroomBookshelf", new Vector3(-1.68f, 9.90f, 56.60f), new Vector3(1.18f, 2.08f, 0.50f));
             AddBoxCollider(valetColRoot.transform, "Furn_BedroomTrunk",     new Vector3(+1.72f, 9.13f, 56.66f), new Vector3(1.04f, 0.54f, 0.70f));
             AddBoxCollider(valetColRoot.transform, "Furn_BedroomWindowSeat", new Vector3(0.0f, 9.25f, 56.34f), new Vector3(2.16f, 0.78f, 0.42f));
             AddBoxCollider(valetColRoot.transform, "Furn_BedroomValetStand",new Vector3(+1.22f, 9.66f, 63.78f), new Vector3(0.62f, 1.60f, 0.48f));

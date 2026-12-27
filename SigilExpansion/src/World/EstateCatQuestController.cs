@@ -127,10 +127,11 @@ namespace BluePrinceExpansion.World
         private GameObject _bedroomCatGo;
         private Animator _bedroomCatAnim;
         private Transform _bedroomCatRootBone;
+        private bool _bedroomCatPoseInitialized;
         private float _nextBedroomScanAt;
         private float _seenAccumSeconds;
-        private float _jumpStartedAt;
-        private Camera _cachedMainCam;
+        private float _jumpActiveSeconds;
+        private bool _needsPostQuickLoadSettledRestore;
 
         // Crumpled paper falling animation state
         private GameObject _crumpledPaperGo;
@@ -184,7 +185,46 @@ namespace BluePrinceExpansion.World
         internal static void RestoreQuickSave(QuickSave.WorldAndRoomsQuickSaveData src)
         {
             if (src == null || _instance == null) return;
-            _instance._bedroomPhase = (BedroomCatPhase)src.EstateCatBedroomPhase;
+
+            // Clear any stale scene refs before re-binding against the restored scene
+            _instance._bedroomRootTf = null;
+            _instance._bedroomCatGo = null;
+            _instance._bedroomCatAnim = null;
+            _instance._bedroomCatRootBone = null;
+            _instance._bedroomCatPoseInitialized = false;
+            _instance._seenAccumSeconds = 0f;
+            _instance._jumpActiveSeconds = 0f;
+            _instance._needsPostQuickLoadSettledRestore = false;
+            if (_instance._crumpledPaperGo != null)
+            {
+                Object.Destroy(_instance._crumpledPaperGo);
+                _instance._crumpledPaperGo = null;
+            }
+
+            var restoredPhase = (BedroomCatPhase)src.EstateCatBedroomPhase;
+            if (restoredPhase == BedroomCatPhase.WaitingToBeSeen ||
+                restoredPhase == BedroomCatPhase.JumpingToWardrobe)
+            {
+                // Re-bind the cat cleanly on the bed so it can jump and drop Anne's letter
+                _instance._bedroomPhase = BedroomCatPhase.WaitingForBedroom;
+                _instance._nextBedroomScanAt = Time.unscaledTime + 0.15f;
+            }
+            else if (restoredPhase == BedroomCatPhase.PaperFalling ||
+                     restoredPhase == BedroomCatPhase.PaperSettled)
+            {
+                // Restore the perched cat and settled letter once the Bedroom is present and unculled
+                _instance._bedroomPhase = BedroomCatPhase.PaperSettled;
+                _instance._needsPostQuickLoadSettledRestore = true;
+                _instance._nextBedroomScanAt = Time.unscaledTime + 0.25f;
+            }
+            else
+            {
+                _instance._bedroomPhase = restoredPhase;
+            }
+
+            if (_instance._bedroomPhase != BedroomCatPhase.Inactive)
+                TravelMementoDisplay.PreloadSculptedPropAsync(CrumpledPaperObjResource, 0.0016f);
+
             _instance._entranceCatActivatedToday = src.EstateCatEntranceActivated;
             _instance._morningDiceSpawnedToday = src.EstateCatMorningDiceSpawned;
             if (_instance._computerSystemGo == null)
@@ -298,9 +338,10 @@ namespace BluePrinceExpansion.World
             _bedroomCatGo = null;
             _bedroomCatAnim = null;
             _bedroomCatRootBone = null;
+            _bedroomCatPoseInitialized = false;
             _seenAccumSeconds = 0f;
-            _jumpStartedAt = 0f;
-            _cachedMainCam = null;
+            _jumpActiveSeconds = 0f;
+            _needsPostQuickLoadSettledRestore = false;
 
             if (_crumpledPaperGo != null)
             {
@@ -387,7 +428,15 @@ namespace BluePrinceExpansion.World
                 }
 
                 // 3. Bedroom Cat progression (only active after Purple Mora-Jai triggers today)
-                if (_bedroomPhase != BedroomCatPhase.Inactive && _bedroomPhase != BedroomCatPhase.PaperSettled)
+                if (_needsPostQuickLoadSettledRestore)
+                {
+                    if (now >= _nextBedroomScanAt)
+                    {
+                        _nextBedroomScanAt = now + 0.75f;
+                        TryRestoreSettledBedroomCatAndLetter();
+                    }
+                }
+                else if (_bedroomPhase != BedroomCatPhase.Inactive && _bedroomPhase != BedroomCatPhase.PaperSettled)
                 {
                     TickBedroomCat(now);
                 }
@@ -414,7 +463,7 @@ namespace BluePrinceExpansion.World
 
         private void OnDraftedRoomChanged(string roomName)
         {
-            if (_bedroomPhase == BedroomCatPhase.WaitingForBedroom)
+            if (_bedroomPhase == BedroomCatPhase.WaitingForBedroom || _needsPostQuickLoadSettledRestore)
                 _nextBedroomScanAt = Time.unscaledTime + 0.15f;
         }
 
@@ -459,11 +508,24 @@ namespace BluePrinceExpansion.World
                     if (_bedroomCatGo == null || _bedroomCatAnim == null || _bedroomCatRootBone == null)
                     {
                         _bedroomPhase = BedroomCatPhase.WaitingForBedroom;
+                        _bedroomCatPoseInitialized = false;
                         return;
                     }
-                    // Keep frozen cleanly on initial pose while waiting
-                    if (_bedroomCatAnim.speed != 0f)
+                    // Wait while Bedroom/_CULLABLE is disabled so Animator init & look-detection only run when visible
+                    if (!_bedroomCatGo.activeInHierarchy)
+                    {
+                        _seenAccumSeconds = 0f;
+                        return;
+                    }
+                    if (!_bedroomCatPoseInitialized)
+                    {
+                        FreezeBedroomCatAtStartPose(_bedroomCatAnim);
+                        _bedroomCatPoseInitialized = true;
+                    }
+                    else if (_bedroomCatAnim.speed != 0f)
+                    {
                         _bedroomCatAnim.speed = 0f;
+                    }
 
                     if (IsPlayerLookingAtBedroomCat())
                     {
@@ -472,8 +534,9 @@ namespace BluePrinceExpansion.World
                         {
                             _bedroomPhase = BedroomCatPhase.JumpingToWardrobe;
                             _bedroomCatAnim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                            _bedroomCatAnim.keepAnimatorStateOnDisable = true;
                             _bedroomCatAnim.speed = 1f;
-                            _jumpStartedAt = now;
+                            _jumpActiveSeconds = 0f;
                             ExpansionAudioService.PlayLayeredCue3D(
                                 "EstateCat.StartleScurry",
                                 CatStartleScurryLayers,
@@ -492,13 +555,22 @@ namespace BluePrinceExpansion.World
                 case BedroomCatPhase.JumpingToWardrobe:
                     if (_bedroomCatGo == null || _bedroomCatAnim == null || _bedroomCatRootBone == null || _bedroomRootTf == null)
                     {
-                        _bedroomPhase = BedroomCatPhase.PaperSettled;
+                        _bedroomPhase = BedroomCatPhase.WaitingForBedroom;
+                        _bedroomCatPoseInitialized = false;
                         return;
                     }
 
+                    // Pause progress while Bedroom/_CULLABLE is culled (keepAnimatorStateOnDisable preserves clip time)
+                    if (!_bedroomCatGo.activeInHierarchy)
+                        return;
+
+                    if (_bedroomCatAnim.speed != 1f)
+                        _bedroomCatAnim.speed = 1f;
+                    _jumpActiveSeconds += Time.deltaTime;
+
                     float relY = _bedroomCatRootBone.position.y - _bedroomRootTf.position.y;
                     float normTime = _bedroomCatAnim.GetCurrentAnimatorStateInfo(0).normalizedTime;
-                    if (relY >= 2.25f || normTime >= 0.92f || (now - _jumpStartedAt) >= 36f)
+                    if (relY >= 2.25f || normTime >= 0.92f || _jumpActiveSeconds >= 36f)
                     {
                         SpawnFallingCrumpledLetter();
                     }
@@ -510,12 +582,31 @@ namespace BluePrinceExpansion.World
             }
         }
 
-        private void TryBindBedroomCat()
+        private static void FreezeBedroomCatAtStartPose(Animator anim)
         {
-            var pool = ExpansionSceneCache.GetRoomSpawnPools();
-            if (pool == null) return;
+            anim.enabled = true;
+            anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            anim.keepAnimatorStateOnDisable = true;
+            anim.speed = 1f;
+            anim.Rebind();
+            anim.Update(0.02f);
+            anim.speed = 0f;
+        }
 
-            Transform bedroomTf = null;
+        private bool TryFindBedroomCatRefs(
+            out Transform bedroomTf,
+            out Transform catTf,
+            out Animator anim,
+            out Transform rootBone)
+        {
+            bedroomTf = null;
+            catTf = null;
+            anim = null;
+            rootBone = null;
+
+            var pool = ExpansionSceneCache.GetRoomSpawnPools();
+            if (pool == null) return false;
+
             for (int i = 0; i < pool.transform.childCount; i++)
             {
                 var ch = pool.transform.GetChild(i);
@@ -528,40 +619,90 @@ namespace BluePrinceExpansion.World
                     break;
                 }
             }
-            if (bedroomTf == null) return;
+            if (bedroomTf == null) return false;
 
             Transform nonStatic = bedroomTf.Find("_CULLABLE/_NON STATIC");
-            if (nonStatic == null) return;
+            if (nonStatic == null) return false;
 
-            Transform catTf = nonStatic.Find("shot_1_a_v01");
-            if (catTf == null) return;
+            catTf = nonStatic.Find("shot_1_a_v01");
+            if (catTf == null) return false;
 
-            var anim = catTf.GetComponent<Animator>();
-            Transform rootBone = catTf.Find("cat_rig_v29:Group/cat_rig_v29:DeformationSystem/cat_rig_v29:Root_M");
-            if (anim == null || rootBone == null) return;
+            anim = catTf.GetComponent<Animator>();
+            rootBone = catTf.Find("cat_rig_v29:Group/cat_rig_v29:DeformationSystem/cat_rig_v29:Root_M");
+            return anim != null && rootBone != null;
+        }
+
+        private void TryBindBedroomCat()
+        {
+            if (!TryFindBedroomCatRefs(out var bedroomTf, out var catTf, out var anim, out var rootBone))
+                return;
 
             // Ensure the dedicated vanilla Cat Light is active so the cat is crisply lit
             Transform catLight = bedroomTf.Find("_CULLABLE/_Lights/light cull/LL - Cat Light");
             if (catLight != null && !catLight.gameObject.activeSelf)
                 catLight.gameObject.SetActive(true);
 
-            // Activate and freeze at the initial frame (waiting still until the player sees the cat)
+            // Activate and freeze at the initial frame (defer Rebind/Update until unculled if _CULLABLE is off)
             catTf.gameObject.SetActive(true);
             anim.enabled = true;
             anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-            anim.speed = 1f;
-            anim.Rebind();
-            anim.Update(0.02f);
-            anim.speed = 0f;
+            anim.keepAnimatorStateOnDisable = true;
+
+            if (catTf.gameObject.activeInHierarchy)
+            {
+                FreezeBedroomCatAtStartPose(anim);
+                _bedroomCatPoseInitialized = true;
+            }
+            else
+            {
+                anim.speed = 0f;
+                _bedroomCatPoseInitialized = false;
+            }
 
             _bedroomRootTf = bedroomTf;
             _bedroomCatGo = catTf.gameObject;
             _bedroomCatAnim = anim;
             _bedroomCatRootBone = rootBone;
             _seenAccumSeconds = 0f;
+            _jumpActiveSeconds = 0f;
             _bedroomPhase = BedroomCatPhase.WaitingToBeSeen;
 
-            ExpansionCore.DebugInfo($"[EstateCatQuest] Activated & froze Bedroom cat '{catTf.name}' at {rootBone.position} in '{bedroomTf.name}'.");
+            ExpansionCore.DebugInfo($"[EstateCatQuest] Activated & froze Bedroom cat '{catTf.name}' (activeInHierarchy={catTf.gameObject.activeInHierarchy}) at {rootBone.position} in '{bedroomTf.name}'.");
+        }
+
+        private void TryRestoreSettledBedroomCatAndLetter()
+        {
+            if (!TryFindBedroomCatRefs(out var bedroomTf, out var catTf, out var anim, out var rootBone))
+                return;
+
+            Transform catLight = bedroomTf.Find("_CULLABLE/_Lights/light cull/LL - Cat Light");
+            if (catLight != null && !catLight.gameObject.activeSelf)
+                catLight.gameObject.SetActive(true);
+
+            catTf.gameObject.SetActive(true);
+            anim.enabled = true;
+            anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            anim.keepAnimatorStateOnDisable = true;
+
+            // Wait until Bedroom/_CULLABLE is active so seeking to the perched end pose evaluates Root_M accurately
+            if (!catTf.gameObject.activeInHierarchy)
+                return;
+
+            anim.speed = 1f;
+            var st = anim.GetCurrentAnimatorStateInfo(0);
+            anim.Play(st.fullPathHash, 0, 0.98f);
+            anim.Update(0.05f);
+            anim.speed = 0f;
+
+            _bedroomRootTf = bedroomTf;
+            _bedroomCatGo = catTf.gameObject;
+            _bedroomCatAnim = anim;
+            _bedroomCatRootBone = rootBone;
+            _bedroomCatPoseInitialized = true;
+            _needsPostQuickLoadSettledRestore = false;
+
+            SpawnFallingCrumpledLetter(settledImmediately: true);
+            ExpansionCore.DebugInfo($"[EstateCatQuest] Post-QuickLoad restored perched Bedroom cat & settled Anne's letter in '{bedroomTf.name}'.");
         }
 
         private static bool IsExactBedroomCloneName(string rawName)
@@ -575,15 +716,17 @@ namespace BluePrinceExpansion.World
 
         private bool IsPlayerLookingAtBedroomCat()
         {
+            if (_bedroomCatGo == null || !_bedroomCatGo.activeInHierarchy)
+                return false;
+
             if (NativeBlueprintUi.HasActiveModal ||
                 NativeBlueprintUi.IsBlueprintMenuVisibleOnScreen() ||
                 NativeDocumentHelper.IsDocumentOpen())
                 return false;
 
-            if (_cachedMainCam == null || !_cachedMainCam.isActiveAndEnabled)
-                _cachedMainCam = Camera.main;
-            var cam = _cachedMainCam;
-            if (cam == null || _bedroomCatRootBone == null || _bedroomRootTf == null) return false;
+            var cam = ExpansionSceneCache.GetFirstPersonCamera();
+            if (cam == null || !cam.isActiveAndEnabled || _bedroomCatRootBone == null || _bedroomRootTf == null)
+                return false;
 
             // Quick proximity check: player must be in or right at the Bedroom threshold
             Vector3 camPos = cam.transform.position;
@@ -633,7 +776,7 @@ namespace BluePrinceExpansion.World
                 paperTint: new Color(0.96f, 0.93f, 0.85f, 1f),
                 inkColor: new Color(0.14f, 0.12f, 0.10f, 1f));
 
-        private void SpawnFallingCrumpledLetter()
+        private void SpawnFallingCrumpledLetter(bool settledImmediately = false)
         {
             if (_bedroomRootTf == null || _bedroomCatRootBone == null)
             {
@@ -677,8 +820,8 @@ namespace BluePrinceExpansion.World
                 AnneCatLetterDocName,
                 CrumpledPaperObjResource,
                 _bedroomRootTf,
-                _paperStartPos,
-                Quaternion.Euler(35f, 20f, -25f),
+                settledImmediately ? _paperEndPos : _paperStartPos,
+                settledImmediately ? _paperEndRot : Quaternion.Euler(35f, 20f, -25f),
                 master,
                 outline,
                 outlineThickness: 0.0016f,
@@ -703,6 +846,15 @@ namespace BluePrinceExpansion.World
                     if (cols[i] != null)
                         cols[i].gameObject.layer = 10;
                 }
+            }
+
+            if (settledImmediately)
+            {
+                if (_crumpledPaperGo != null)
+                    NativeDocumentHelper.RegisterWorldProp(_crumpledPaperGo);
+                _bedroomPhase = BedroomCatPhase.PaperSettled;
+                ExpansionCore.DebugInfo($"[EstateCatQuest] Spawned settled crumpled letter directly at {_paperEndPos}.");
+                return;
             }
 
             ExpansionAudioService.PlayOneShot3D("Page Up 5", _paperStartPos, volume: 0.52f, pitch: 1.15f);
