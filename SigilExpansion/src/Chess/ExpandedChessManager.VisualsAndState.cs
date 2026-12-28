@@ -408,125 +408,276 @@ namespace BluePrinceExpansion.Chess
         // --------------------------------------------------------------------
         // Chess Piece Tinting (All 32 Baked + Standalone Rooms) & Precipice Lit Tile Coloring
         // --------------------------------------------------------------------
-        private void TintChessPieces(bool isBlueMode)
+        private void TintChessPieces(bool isBlueMode, bool forceDiscover = false)
         {
             var tintedSet = isBlueMode ? _tintedBlueRenderers : _tintedRedRenderers;
             Color tintColor = isBlueMode ? RoyalBlueTint : CrimsonRedTint;
 
             var pool = ExpansionSceneCache.GetRoomSpawnPools();
-            if (pool != null)
-            {
-                // 1. Paint all 32 vanilla rooms' baked & standalone chess piece meshes with ground-truth accuracy
-                TintBakedRoomChessPieces(pool.transform, isBlueMode, tintColor);
+            if (pool == null) return;
 
-                // 2. Fallback standalone renderer scan for any custom/modded chess pieces
-                TintRenderersUnder(pool.transform, isBlueMode, tintColor, tintedSet, inChessChamber: false);
-            }
+            // 1. Discover any newly spawned chess rooms under Room Spawn Pools (change-gated)
+            DiscoverTrackedChessRooms(pool.transform, isBlueMode, tintColor, tintedSet, forceDiscover);
+
+            // 2. Sync all tracked baked chess rooms (waits cleanly while distant rooms have IsRoomSet == false,
+            //    paints the instant Addressables finishes loading, and re-binds split meshes / materials on reload)
+            SyncTrackedBakedChessRooms(isBlueMode, tintColor);
         }
 
-        private void TintBakedRoomChessPieces(Transform poolRoot, bool isBlueMode, Color tintColor)
+        private void DiscoverTrackedChessRooms(
+            Transform poolRoot,
+            bool isBlueMode,
+            Color tintColor,
+            HashSet<int> tintedSet,
+            bool forceDiscover)
         {
             int childCount = poolRoot.childCount;
+            int prevCount = isBlueMode ? _lastBlueChessPoolCount : _lastRedChessPoolCount;
+            if (!forceDiscover && childCount == prevCount)
+                return;
+
+            if (isBlueMode) _lastBlueChessPoolCount = childCount;
+            else _lastRedChessPoolCount = childCount;
+
             for (int i = 0; i < childCount; i++)
             {
                 var roomTf = poolRoot.GetChild(i);
                 if (roomTf == null || !roomTf.gameObject.activeInHierarchy) continue;
 
-                string cleanName = CleanRoomName(roomTf.name);
-                if (!BakedChessSpecsByRoom.TryGetValue(cleanName, out var specs) || specs == null || specs.Count == 0)
-                    continue;
-
-                // Check if this room has any chess piece matching today's paint color (White -> Blue, Black -> Red)
-                bool hasMatchingColor = false;
-                for (int s = 0; s < specs.Count; s++)
-                {
-                    if (specs[s].IsWhite == isBlueMode) { hasMatchingColor = true; break; }
-                }
-                if (!hasMatchingColor) continue;
+                Vector3 pos = roomTf.position;
+                if (pos.y < -50f) continue; // Ignore parked/recycled rooms at (-1000, -1000, -1000)
 
                 int roomId = roomTf.gameObject.GetInstanceID();
-                int pendingKey = roomId * 2 + (isBlueMode ? 1 : 0);
+                int modeKey = roomId * 2 + (isBlueMode ? 1 : 0);
 
-                // Skip rooms that already finished painting all matching pieces (or exceeded Addressables load retry cap)
-                if (_pendingBakedRoomAttempts.TryGetValue(pendingKey, out int prevAttempts) && prevAttempts < 0)
-                    continue;
-
-                var filters = roomTf.GetComponentsInChildren<MeshFilter>(true);
-                int matchedAny = 0;
-                int alreadyPainted = 0;
-
-                for (int f = 0; f < filters.Length; f++)
+                string cleanName = CleanRoomName(roomTf.name);
+                if (BakedChessSpecsByRoom.TryGetValue(cleanName, out var specs) && specs != null && specs.Count > 0)
                 {
-                    var mf = filters[f];
-                    if (mf == null) continue;
-                    int mfId = mf.GetInstanceID();
-                    if (_paintedBakedFilterIds.Contains(mfId))
-                    {
-                        alreadyPainted++;
-                        continue;
-                    }
-
-                    var mesh = mf.sharedMesh;
-                    if (mesh == null) continue;
-
-                    int vCount = mesh.vertexCount;
-                    int subCount = mesh.subMeshCount;
-
+                    bool hasMatchingColor = false;
                     for (int s = 0; s < specs.Count; s++)
                     {
-                        var spec = specs[s];
-                        if (spec.IsWhite != isBlueMode) continue;
-                        if (vCount != spec.VertexCount || subCount != spec.SubMeshCount) continue;
-                        if (spec.SubMeshIndex < 0 || spec.SubMeshIndex >= subCount) continue;
+                        if (specs[s].IsWhite == isBlueMode) { hasMatchingColor = true; break; }
+                    }
 
-                        uint subIdxCount = mesh.GetIndexCount(spec.SubMeshIndex);
-                        if ((int)subIdxCount != spec.SubMeshIndexCount) continue;
-
-                        var mr = mf.GetComponent<MeshRenderer>();
-                        if (mr == null) continue;
-
-                        if (ApplyBakedChessSpec(mf, mr, mesh, spec, isBlueMode, tintColor))
+                    if (hasMatchingColor && _trackedBakedRoomKeys.Add(modeKey))
+                    {
+                        _trackedBakedChessRooms.Add(new TrackedBakedChessRoom
                         {
-                            _paintedBakedFilterIds.Add(mfId);
-                            matchedAny++;
-                            break;
-                        }
+                            Key = modeKey,
+                            RoomTf = roomTf,
+                            RoomComp = roomTf.GetComponent<Room>(),
+                            CleanName = cleanName,
+                            IsBlueMode = isBlueMode,
+                            IsOuterRoom = IsOuterRoomPosition(pos),
+                            Specs = specs,
+                            Records = new List<OriginalBakedMeshRecord>(specs.Count),
+                            WasLoaded = false,
+                            LoadedScanAttempts = 0
+                        });
                     }
+                    continue;
                 }
 
-                if (matchedAny > 0 || alreadyPainted > 0)
+                // Fallback standalone renderer scan for any custom/modded rooms (once per loaded room instance)
+                if (!_scannedStandaloneRoomIds.Contains(modeKey))
                 {
-                    // Mark done (negative sentinel stops retries; still allows Freezer/Throne secondary variants if loaded on same pass)
-                    if (matchedAny > 0)
-                    {
-                        ExpansionCore.DebugInfo($"[ExpandedChess] Painted {matchedAny} {(isBlueMode ? "Blue (White)" : "Red (Black)")} chess piece mesh(es) in '{cleanName}'.");
-                    }
-                    // For single-spec rooms, stop polling immediately once painted
-                    if (specs.Count == 1)
-                        _pendingBakedRoomAttempts[pendingKey] = -1;
-                    else
-                    {
-                        int next = prevAttempts + 1;
-                        _pendingBakedRoomAttempts[pendingKey] = next >= 4 ? -1 : next;
-                    }
-                }
-                else
-                {
-                    // Room's Addressables meshes may still be streaming asynchronously — retry up to 15 sweeps (~7.5s)
-                    int next = prevAttempts + 1;
-                    _pendingBakedRoomAttempts[pendingKey] = next >= 15 ? -1 : next;
+                    var roomComp = roomTf.GetComponent<Room>();
+                    if (roomComp != null && !roomComp.IsRoomSet)
+                        continue;
+
+                    TintRenderersUnder(roomTf, isBlueMode, tintColor, tintedSet, inChessChamber: false);
+                    _scannedStandaloneRoomIds.Add(modeKey);
                 }
             }
         }
 
-        private bool ApplyBakedChessSpec(MeshFilter mf, MeshRenderer mr, Mesh origMesh, BakedChessSpec spec, bool isBlue, Color tintColor)
+        private Transform GetStandaloneCullingTransform()
+        {
+            if (_cachedStandaloneCullingTf != null)
+                return _cachedStandaloneCullingTf;
+            float now = Time.unscaledTime;
+            if (now < _standaloneCullingRetryAt)
+                return null;
+            _standaloneCullingRetryAt = now + 2.0f;
+            var standalone = GameBridge.FindSceneObject("Standalone Rooms");
+            if (standalone != null)
+                _cachedStandaloneCullingTf = standalone.transform.Find("Standalone Culling");
+            return _cachedStandaloneCullingTf;
+        }
+
+        private void SyncTrackedBakedChessRooms(bool isBlueMode, Color tintColor)
+        {
+            for (int i = 0; i < _trackedBakedChessRooms.Count; i++)
+            {
+                var entry = _trackedBakedChessRooms[i];
+                if (entry == null || entry.IsBlueMode != isBlueMode) continue;
+                if (entry.RoomTf == null || !entry.RoomTf.gameObject.activeInHierarchy)
+                {
+                    entry.WasLoaded = false;
+                    continue;
+                }
+
+                // Distant Manor rooms have Addressables meshes cleared (Room.IsRoomSet == false, sharedMesh == null).
+                // Wait patiently with zero work until GridManager streams this room back in — NEVER give up permanently!
+                bool isLoaded = entry.IsOuterRoom || entry.RoomComp == null || entry.RoomComp.IsRoomSet;
+                if (!isLoaded)
+                {
+                    entry.WasLoaded = false;
+                    continue;
+                }
+
+                bool justLoaded = !entry.WasLoaded;
+                if (justLoaded)
+                    entry.LoadedScanAttempts = 0;
+
+                // 1. Fast O(1) re-bind for already-resolved chess piece meshes after Addressables unload -> reload
+                if (entry.Records.Count > 0)
+                    ReapplyCachedBakedRecords(entry, justLoaded);
+
+                // 2. One-shot scan when room first loads (or multi-variant rooms like Freezer/Study/Throne)
+                bool needsScan =
+                    (entry.Records.Count == 0 && entry.LoadedScanAttempts < 6) ||
+                    (entry.Specs.Count > 1 && entry.LoadedScanAttempts < 4);
+
+                if (needsScan)
+                    ScanAndPaintBakedChessRoom(entry, tintColor);
+
+                entry.WasLoaded = true;
+            }
+        }
+
+        private static void ReapplyCachedBakedRecords(TrackedBakedChessRoom entry, bool justLoaded)
+        {
+            for (int r = 0; r < entry.Records.Count; r++)
+            {
+                var rec = entry.Records[r];
+                if (rec == null || rec.Filter == null || rec.Renderer == null) continue;
+
+                var curMesh = rec.Filter.sharedMesh;
+                if (curMesh == null) continue;
+
+                if (rec.ClonedMesh != null)
+                {
+                    // Path B (split mesh): AddressablesManager.SetRoomMeshes overwrites sharedMesh with the original
+                    // mesh whenever the player leaves and returns — immediately re-bind our cached split mesh!
+                    if (curMesh.Pointer != rec.ClonedMesh.Pointer)
+                    {
+                        rec.OriginalMesh = curMesh;
+                        rec.Filter.sharedMesh = rec.ClonedMesh;
+                        if (rec.PaintedMaterials != null)
+                            rec.Renderer.sharedMaterials = rec.PaintedMaterials;
+                    }
+                }
+                else if (rec.PaintedMaterial != null && rec.PaintedMaterials != null)
+                {
+                    // Path A (submesh material swap): zero-alloc check for slot 0; check multi-slot on reload transitions
+                    if (rec.PaintedMaterialIndex == 0)
+                    {
+                        var curMat0 = rec.Renderer.sharedMaterial;
+                        if (curMat0 == null || curMat0.Pointer != rec.PaintedMaterial.Pointer)
+                            rec.Renderer.sharedMaterials = rec.PaintedMaterials;
+                    }
+                    else if (justLoaded)
+                    {
+                        var mats = rec.Renderer.sharedMaterials;
+                        if (mats == null || rec.PaintedMaterialIndex >= mats.Length ||
+                            mats[rec.PaintedMaterialIndex] == null ||
+                            mats[rec.PaintedMaterialIndex].Pointer != rec.PaintedMaterial.Pointer)
+                        {
+                            rec.Renderer.sharedMaterials = rec.PaintedMaterials;
+                        }
+                    }
+                }
+            }
+        }
+
+        private void ScanAndPaintBakedChessRoom(TrackedBakedChessRoom entry, Color tintColor)
+        {
+            int matchedAny = 0;
+            bool anyLoadedMesh = false;
+
+            matchedAny += ScanTransformForBakedChessSpecs(entry.RoomTf, entry, tintColor, ref anyLoadedMesh);
+
+            // Outer Rooms (e.g. Blessing of the Monk) reparent _CULLABLE into /Standalone Rooms/Standalone Culling
+            if (entry.IsOuterRoom && matchedAny == 0)
+            {
+                var standaloneCulling = GetStandaloneCullingTransform();
+                if (standaloneCulling != null)
+                    matchedAny += ScanTransformForBakedChessSpecs(standaloneCulling, entry, tintColor, ref anyLoadedMesh);
+            }
+
+            if (matchedAny > 0)
+            {
+                ExpansionCore.DebugInfo(
+                    $"[ExpandedChess] Painted {matchedAny} {(entry.IsBlueMode ? "Blue (White)" : "Red (Black)")} chess piece mesh(es) in '{entry.CleanName}'.");
+            }
+
+            // Only advance loaded scan attempts once at least one MeshFilter actually has a streamed Mesh
+            // (never burn attempts while meshes are still null / streaming).
+            if (anyLoadedMesh)
+                entry.LoadedScanAttempts++;
+        }
+
+        private int ScanTransformForBakedChessSpecs(
+            Transform searchRoot,
+            TrackedBakedChessRoom entry,
+            Color tintColor,
+            ref bool anyLoadedMesh)
+        {
+            var filters = searchRoot.GetComponentsInChildren<MeshFilter>(true);
+            int matched = 0;
+
+            for (int f = 0; f < filters.Length; f++)
+            {
+                var mf = filters[f];
+                if (mf == null) continue;
+
+                var mesh = mf.sharedMesh;
+                if (mesh == null) continue;
+                anyLoadedMesh = true;
+
+                int mfId = mf.GetInstanceID();
+                if (_paintedBakedFilterIds.Contains(mfId))
+                    continue;
+
+                int vCount = mesh.vertexCount;
+                int subCount = mesh.subMeshCount;
+
+                for (int s = 0; s < entry.Specs.Count; s++)
+                {
+                    var spec = entry.Specs[s];
+                    if (spec.IsWhite != entry.IsBlueMode) continue;
+                    if (vCount != spec.VertexCount || subCount != spec.SubMeshCount) continue;
+                    if (spec.SubMeshIndex < 0 || spec.SubMeshIndex >= subCount) continue;
+
+                    uint subIdxCount = mesh.GetIndexCount(spec.SubMeshIndex);
+                    if ((int)subIdxCount != spec.SubMeshIndexCount) continue;
+
+                    var mr = mf.GetComponent<MeshRenderer>();
+                    if (mr == null) continue;
+
+                    var rec = ApplyBakedChessSpec(mf, mr, mesh, spec, entry.IsBlueMode, tintColor);
+                    if (rec != null)
+                    {
+                        _paintedBakedFilterIds.Add(mfId);
+                        entry.Records.Add(rec);
+                        matched++;
+                        break;
+                    }
+                }
+            }
+
+            return matched;
+        }
+
+        private OriginalBakedMeshRecord ApplyBakedChessSpec(MeshFilter mf, MeshRenderer mr, Mesh origMesh, BakedChessSpec spec, bool isBlue, Color tintColor)
         {
             var origMats = mr.sharedMaterials;
-            if (origMats == null || origMats.Length == 0) return false;
+            if (origMats == null || origMats.Length == 0) return null;
 
             int matIdx = spec.SubMeshIndex < origMats.Length ? spec.SubMeshIndex : 0;
             var srcMat = origMats[matIdx];
-            if (srcMat == null) return false;
+            if (srcMat == null) return null;
 
             var paintedMat = GetOrCreateTintedChessMaterial(srcMat, isBlue, tintColor);
 
@@ -541,27 +692,31 @@ namespace BluePrinceExpansion.Chess
                 updated[matIdx] = paintedMat;
                 mr.sharedMaterials = updated;
 
-                _originalBakedMeshes.Add(new OriginalBakedMeshRecord
+                var recA = new OriginalBakedMeshRecord
                 {
                     Filter = mf,
                     Renderer = mr,
                     OriginalMesh = origMesh,
                     ClonedMesh = null,
-                    OriginalMaterials = origCopy
-                });
-                return true;
+                    OriginalMaterials = origCopy,
+                    PaintedMaterials = updated,
+                    PaintedMaterial = paintedMat,
+                    PaintedMaterialIndex = matIdx
+                };
+                _originalBakedMeshes.Add(recA);
+                return recA;
             }
 
             // Path B: Chess piece is baked inside a larger readable SMC submesh -> clone mesh & split those exact triangles into a new submesh!
             if (!origMesh.isReadable)
             {
                 ExpansionCore.Log.Warning($"[ExpandedChess] Baked chess mesh in '{spec.RoomName}' is not readable; skipping partial split.");
-                return false;
+                return null;
             }
 
             var subTris = origMesh.GetTriangles(spec.SubMeshIndex);
             if (subTris == null || spec.IndexStart < 0 || spec.IndexStart + spec.IndexCount > subTris.Length)
-                return false;
+                return null;
 
             int origLen = subTris.Length;
             int pieceLen = spec.IndexCount;
@@ -599,15 +754,19 @@ namespace BluePrinceExpansion.Chess
             mf.sharedMesh = cloned;
             mr.sharedMaterials = updatedMats;
 
-            _originalBakedMeshes.Add(new OriginalBakedMeshRecord
+            var recB = new OriginalBakedMeshRecord
             {
                 Filter = mf,
                 Renderer = mr,
                 OriginalMesh = origMesh,
                 ClonedMesh = cloned,
-                OriginalMaterials = origCopyB
-            });
-            return true;
+                OriginalMaterials = origCopyB,
+                PaintedMaterials = updatedMats,
+                PaintedMaterial = paintedMat,
+                PaintedMaterialIndex = origSubCount
+            };
+            _originalBakedMeshes.Add(recB);
+            return recB;
         }
 
         private Material GetOrCreateTintedChessMaterial(Material src, bool isBlue, Color tint)

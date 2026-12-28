@@ -2134,7 +2134,7 @@ namespace BluePrinceExpansion
         {
             if (_spawnedWeatherMoons.Count == 0) return;
 
-            bool hideInIsolatedZone = World.ReddingtonZoneController.IsInReddington || Orindia.B2WorldIsolator.IsIsolated;
+            bool hideInIsolatedZone = Orindia.B2WorldIsolator.IsIsolated;
             var cam = ExpansionSceneCache.GetFirstPersonCamera() ?? ExpansionSceneCache.GetPlayerCamera();
 
             for (int i = 0; i < _spawnedWeatherMoons.Count; i++)

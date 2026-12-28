@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 using BluePrinceFramework.Hosting;
 using MelonLoader;
 
-[assembly: MelonInfo(typeof(BluePrinceExpansion.ExpansionCore), "YggBp-CornersOfTheRealm", "0.14", "YggBlueprint", null)]
+[assembly: MelonInfo(typeof(BluePrinceExpansion.ExpansionCore), "YggBp-CornersOfTheRealm", "0.15", "YggBlueprint", null)]
 [assembly: MelonGame("Dogubomb", "BLUE PRINCE")]
 [assembly: MelonOptionalDependencies("YggBp-QuickSave")]
 

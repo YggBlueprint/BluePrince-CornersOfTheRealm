@@ -310,7 +310,8 @@ namespace BluePrinceExpansion
             float verticalOffsetPx = 0f,
             float extraSpreadDeg = 0f,
             float swayDeg = 0f,
-            float alpha = 1f)
+            float alpha = 1f,
+            float bankDeg = 0f)
         {
             float clampedAlpha = Mathf.Clamp01(alpha);
             if (clampedAlpha <= 0.002f || (leftOpen <= 0.001f && rightOpen <= 0.001f))
@@ -366,8 +367,10 @@ namespace BluePrinceExpansion
             if (_curtainGo != null && _curtainGo.activeSelf)
                 _curtainGo.transform.SetAsLastSibling();
 
-            ApplySingleWingPose(_paragliderLeftWingRect, _paragliderLeftWingImg, isRight: false, leftOpen, verticalOffsetPx, extraSpreadDeg, swayDeg, clampedAlpha);
-            ApplySingleWingPose(_paragliderRightWingRect, _paragliderRightWingImg, isRight: true, rightOpen, verticalOffsetPx, extraSpreadDeg, -swayDeg, clampedAlpha);
+            // Subtle asymmetric shoulder-tilt offset when banking into a glide turn (+bankDeg dips left wing, lifts right wing)
+            float bankLiftPx = bankDeg * 3.5f;
+            ApplySingleWingPose(_paragliderLeftWingRect, _paragliderLeftWingImg, isRight: false, leftOpen, verticalOffsetPx - bankLiftPx, extraSpreadDeg, swayDeg + bankDeg, clampedAlpha);
+            ApplySingleWingPose(_paragliderRightWingRect, _paragliderRightWingImg, isRight: true, rightOpen, verticalOffsetPx + bankLiftPx, extraSpreadDeg, -swayDeg + bankDeg, clampedAlpha);
         }
 
         private static void ApplySingleWingPose(

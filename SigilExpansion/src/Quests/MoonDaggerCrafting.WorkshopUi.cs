@@ -28,6 +28,9 @@ namespace BluePrinceExpansion.Quests
         private PlayMakerFSM _wsActivateFsm;
         private TMP_Text _wsItem1Tmp;
         private TMP_Text _wsItem2Tmp;
+        private Il2CppHutongGames.PlayMaker.FsmGameObject _wsTargetContraptionVar;
+        private Il2CppHutongGames.PlayMaker.FsmGameObject _wsWrenchContraptionVar;
+        private Il2CppHutongGames.PlayMaker.FsmString _wsItem1StrVar;
         private Transform[] _wsVanillaSlots;
 
         // Custom Workshop UI slot tiles + 3D workbench preview shards (per Workshop room instance)
@@ -90,6 +93,9 @@ namespace BluePrinceExpansion.Quests
             _wsActivateFsm = null;
             _wsItem1Tmp = null;
             _wsItem2Tmp = null;
+            _wsTargetContraptionVar = null;
+            _wsWrenchContraptionVar = null;
+            _wsItem1StrVar = null;
             _wsVanillaSlots = null;
             _wsSouthSlotCol = null;
             _wsNorthSlotCol = null;
@@ -160,6 +166,23 @@ namespace BluePrinceExpansion.Quests
             if (!EnsureWorkshopTableCached(roomTf)) return;
 
             bool isOpen = _wsIconsTextGo != null && _wsIconsTextGo.activeInHierarchy;
+
+            // 3. Handle native Wrench ("ASSEMBLE") click completion BEFORE !isOpen check so assembly
+            // can never be silently dropped if ICONS TEXT deactivates before this tick runs.
+            if (_wsAssemblyClicked && !_wsAssemblyDone)
+            {
+                string wrenchState = _wsWrenchFsm != null ? (_wsWrenchFsm.ActiveStateName ?? "") : "";
+                if (!isOpen || !string.Equals(wrenchState, "Click", StringComparison.Ordinal))
+                {
+                    CompleteMoonDaggerWorkshopAssembly();
+                }
+                else
+                {
+                    SyncWorkshopCustomVisuals(lockedOut: true);
+                }
+                return;
+            }
+
             if (!isOpen)
             {
                 if (_wsSessionOpen) ClearWorkshopSessionFlags();
@@ -191,18 +214,6 @@ namespace BluePrinceExpansion.Quests
                     _wsSouthSelected = false;
                 if (_wsNorthSelected && !WorkshopListContains(al, NorthWorkshopName))
                     _wsNorthSelected = false;
-            }
-
-            // 3. Handle native Wrench ("ASSEMBLE") click completion -> close table cleanly & forge Moon-Silver Dagger
-            if (_wsAssemblyClicked && !_wsAssemblyDone)
-            {
-                string wrenchState = _wsWrenchFsm != null ? (_wsWrenchFsm.ActiveStateName ?? "") : "";
-                if (!string.Equals(wrenchState, "Click", StringComparison.Ordinal))
-                {
-                    CompleteMoonDaggerWorkshopAssembly();
-                }
-                SyncWorkshopCustomVisuals(lockedOut: true);
-                return;
             }
 
             // 4. Promote exact South + North Moon Shard pair to native Pre-Assemble & arm Wrench safely
@@ -363,6 +374,10 @@ namespace BluePrinceExpansion.Quests
             var wrenchTf = iconsTf.Find("Wrench");
             _wsWrenchGo = wrenchTf != null ? wrenchTf.gameObject : null;
             _wsWrenchFsm = _wsWrenchGo != null ? _wsWrenchGo.GetComponent<PlayMakerFSM>() : null;
+
+            _wsTargetContraptionVar = _wsIconsFsm != null ? _wsIconsFsm.FsmVariables.FindFsmGameObject("Target Contraption") : null;
+            _wsWrenchContraptionVar = _wsWrenchFsm != null ? _wsWrenchFsm.FsmVariables.FindFsmGameObject("Contraption Target") : null;
+            _wsItem1StrVar = _wsIconsFsm != null ? _wsIconsFsm.FsmVariables.FindFsmString("Item 1") : null;
 
             var activateTf = _wsTableTf.Find("WorkShop Activate");
             _wsActivateFsm = activateTf != null ? activateTf.GetComponent<PlayMakerFSM>() : null;
@@ -721,7 +736,7 @@ namespace BluePrinceExpansion.Quests
             {
                 string remaining = al[0]?.ToString() ?? " ";
                 if (_wsItem1Tmp != null) _wsItem1Tmp.text = remaining;
-                var fsmStr = _wsIconsFsm.FsmVariables.GetFsmString("item 1");
+                var fsmStr = _wsItem1StrVar ?? _wsIconsFsm.FsmVariables.FindFsmString("Item 1");
                 if (fsmStr != null) fsmStr.Value = remaining;
                 if (_wsItem2Tmp != null) _wsItem2Tmp.text = " ";
             }
@@ -737,7 +752,7 @@ namespace BluePrinceExpansion.Quests
             ClearContraptionTargets();
 
             // Close Workshop Table via the exact native events EXIT sends (restores FPS camera, HUD & WorkShop Activate)
-            if (_wsIconsFsm != null)
+            if (_wsIconsFsm != null && _wsIconsTextGo != null && _wsIconsTextGo.activeInHierarchy)
                 _wsIconsFsm.SendEvent("deactivate");
             if (_wsActivateFsm != null)
             {
@@ -755,14 +770,30 @@ namespace BluePrinceExpansion.Quests
         {
             if (_wsIconsFsm != null)
             {
-                var v = _wsIconsFsm.FsmVariables.GetFsmGameObject("target Contraption");
-                if (v != null) v.Value = null;
+                var v = _wsTargetContraptionVar ?? (_wsTargetContraptionVar = _wsIconsFsm.FsmVariables.FindFsmGameObject("Target Contraption"));
+                if (v != null && v.Value != null)
+                {
+                    DisarmContraptionHomeIfArmed(v.Value);
+                    v.Value = null;
+                }
             }
             if (_wsWrenchFsm != null)
             {
-                var v = _wsWrenchFsm.FsmVariables.GetFsmGameObject("contraption Target");
-                if (v != null) v.Value = null;
+                var v = _wsWrenchContraptionVar ?? (_wsWrenchContraptionVar = _wsWrenchFsm.FsmVariables.FindFsmGameObject("Contraption Target"));
+                if (v != null && v.Value != null)
+                {
+                    DisarmContraptionHomeIfArmed(v.Value);
+                    v.Value = null;
+                }
             }
+        }
+
+        private static void DisarmContraptionHomeIfArmed(GameObject contraptionHome)
+        {
+            if (contraptionHome == null) return;
+            var fsm = contraptionHome.GetComponent<PlayMakerFSM>();
+            if (fsm != null && string.Equals(fsm.ActiveStateName, "Icon", StringComparison.Ordinal))
+                fsm.SendEvent("PREVIOUS FRAME");
         }
 
         private void SyncWorkshopCustomVisuals(bool lockedOut)

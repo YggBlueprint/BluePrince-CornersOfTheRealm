@@ -564,14 +564,85 @@ namespace BluePrinceExpansion.World
             clone.SetActive(true);
         }
 
+        private static MoraJaiColor GetActiveWeatherColor()
+        {
+            var active = WeatherAndGroundsController.ActiveWeatherColor;
+            if (active != MoraJaiColor.None) return active;
+            return MoraJaiHouseManager.ActivatedColorToday;
+        }
+
+        private static void ResolveReddingtonWeatherAudioSpec(
+            MoraJaiColor weather,
+            out string vanClipName,
+            out float vanVol,
+            out float vanPitch,
+            out float ambienceVol,
+            out bool useRainyWhisper)
+        {
+            switch (weather)
+            {
+                case MoraJaiColor.Purple:
+                    vanClipName = "Freezer_melt_loop_II";
+                    vanVol = 0.24f;
+                    vanPitch = 1.0f;
+                    ambienceVol = 0.14f;
+                    useRainyWhisper = true;
+                    break;
+                case MoraJaiColor.Yellow:
+                    vanClipName = "ext_blustery_precipice_loop";
+                    vanVol = 0.22f;
+                    vanPitch = 0.92f;
+                    ambienceVol = 0.10f;
+                    useRainyWhisper = true;
+                    break;
+                case MoraJaiColor.Orange:
+                    vanClipName = "ext_blustery_precipice_loop";
+                    vanVol = 0.16f;
+                    vanPitch = 0.78f;
+                    ambienceVol = 0.07f;
+                    useRainyWhisper = false;
+                    break;
+                case MoraJaiColor.Green:
+                    vanClipName = "west_path_ext_light_wind";
+                    vanVol = 0.22f;
+                    vanPitch = 1.0f;
+                    ambienceVol = 0.08f;
+                    useRainyWhisper = false;
+                    break;
+                case MoraJaiColor.Pink:
+                    vanClipName = "Wind EXT 1";
+                    vanVol = 0.16f;
+                    vanPitch = 1.0f;
+                    ambienceVol = 0.07f;
+                    useRainyWhisper = false;
+                    break;
+                case MoraJaiColor.Black:
+                    vanClipName = "Cave Wind";
+                    vanVol = 0.18f;
+                    vanPitch = 1.0f;
+                    ambienceVol = 0.06f;
+                    useRainyWhisper = false;
+                    break;
+                default:
+                    vanClipName = "Front_Drive_Medium_Wind_Loop";
+                    vanVol = 0.20f;
+                    vanPitch = 1.0f;
+                    ambienceVol = 0.07f;
+                    useRainyWhisper = false;
+                    break;
+            }
+        }
+
         private void ApplyReddingtonWeatherState()
         {
             if (!IsInReddington) return;
 
-            bool isRain = WeatherAndGroundsController.ActiveWeatherColor == MoraJaiColor.Purple ||
-                          MoraJaiHouseManager.ActivatedColorToday == MoraJaiColor.Purple;
+            MoraJaiColor activeWeather = GetActiveWeatherColor();
+            bool isRain = activeWeather == MoraJaiColor.Purple;
+            bool isWetStreet = isRain || activeWeather == MoraJaiColor.Yellow;
+            _activeWeatherColor = activeWeather;
             _isRainCached = isRain;
-            SyncReddingtonWeatherSpecular(isRain);
+            SyncReddingtonWeatherSpecular(isWetStreet);
 
             if (_giftShopClosedGo != null) _giftShopClosedGo.SetActive(!isRain);
             if (_giftShopOpenGo != null) _giftShopOpenGo.SetActive(isRain);
@@ -579,18 +650,99 @@ namespace BluePrinceExpansion.World
             if (_giftShopWindowLight != null) _giftShopWindowLight.enabled = isRain;
             SyncSecretShopTriggerWeather(isRain);
 
+            // Resolve atmosphere for None (dry alpine baseline), Purple (calibrated Reddington downpour),
+            // and all other 7 Mora-Jai weather colors (Orange Snow, Yellow Storm, Green Wind, Pink Heatwave,
+            // Black Dense Fog, Red Crimson Dusk, Blue Cerulean Clear) from shared EstateWeatherVisuals profiles.
+            Color camBg;
+            Color fogCol;
+            float fogDensity;
+            Color skyTint;
+            float skyExposure;
+            float skyFogMult;
+            Color horizonGrad;
+            Color valleyMistCol;
+            Color highCloudCol;
+            float landmarkLightMult;
+
+            if (activeWeather == MoraJaiColor.None)
+            {
+                camBg = new Color(0.42f, 0.51f, 0.62f, 1f);
+                fogCol = new Color(0.156f, 0.254f, 0.336f, 1f);
+                fogDensity = 0.0068f;
+                skyTint = new Color(0.38f, 0.55f, 0.67f, 1f);
+                skyExposure = 0.94f;
+                skyFogMult = 0.48f;
+                horizonGrad = fogCol;
+                valleyMistCol = new Color(0.68f, 0.78f, 0.86f, 0.22f);
+                highCloudCol = new Color(0.84f, 0.90f, 0.94f, 0.36f);
+                _activeExtSunColor = SunExtDryColor;
+                _activeExtSunIntensity = SunExtDryIntensity;
+                landmarkLightMult = 1.0f;
+            }
+            else if (activeWeather == MoraJaiColor.Purple)
+            {
+                camBg = new Color(0.18f, 0.23f, 0.34f, 1f);
+                fogCol = new Color(0.072f, 0.104f, 0.168f, 1f);
+                fogDensity = 0.0080f;
+                skyTint = new Color(0.24f, 0.31f, 0.44f, 1f);
+                skyExposure = 0.72f;
+                skyFogMult = 0.58f;
+                horizonGrad = fogCol;
+                valleyMistCol = new Color(0.48f, 0.54f, 0.68f, 0.26f);
+                highCloudCol = new Color(0.54f, 0.58f, 0.70f, 0.44f);
+                _activeExtSunColor = SunExtRainColor;
+                _activeExtSunIntensity = SunExtRainIntensity;
+                landmarkLightMult = 1.10f;
+            }
+            else if (EstateWeatherVisuals.TryGetProfile(activeWeather, out var prof))
+            {
+                fogCol = prof.FogColor;
+                fogDensity = activeWeather == MoraJaiColor.Black
+                    ? prof.FogDensity
+                    : Mathf.Max(0.0068f, prof.FogDensity);
+                camBg = new Color(
+                    Mathf.Clamp01(fogCol.r * 1.45f),
+                    Mathf.Clamp01(fogCol.g * 1.45f),
+                    Mathf.Clamp01(fogCol.b * 1.45f),
+                    1f);
+                skyTint = prof.SkyTint;
+                skyExposure = prof.SkyExposure;
+                skyFogMult = prof.SkyFogMult;
+                horizonGrad = prof.HorizonGradient;
+                valleyMistCol = new Color(
+                    prof.CloudTint.r, prof.CloudTint.g, prof.CloudTint.b,
+                    activeWeather == MoraJaiColor.Black ? 0.34f : 0.24f);
+                highCloudCol = new Color(
+                    prof.CloudTint.r, prof.CloudTint.g, prof.CloudTint.b,
+                    activeWeather == MoraJaiColor.Black ? 0.50f : 0.38f);
+                _activeExtSunColor = Color.Lerp(SunExtDryColor, prof.SunColor, Mathf.Max(prof.SunLerp, 0.42f));
+                _activeExtSunIntensity = SunExtDryIntensity * prof.SunIntensityScale;
+                landmarkLightMult = activeWeather == MoraJaiColor.Black ? 0.16f : (isWetStreet ? 1.10f : 1.0f);
+            }
+            else
+            {
+                camBg = new Color(0.42f, 0.51f, 0.62f, 1f);
+                fogCol = new Color(0.156f, 0.254f, 0.336f, 1f);
+                fogDensity = 0.0068f;
+                skyTint = new Color(0.38f, 0.55f, 0.67f, 1f);
+                skyExposure = 0.94f;
+                skyFogMult = 0.48f;
+                horizonGrad = fogCol;
+                valleyMistCol = new Color(0.68f, 0.78f, 0.86f, 0.22f);
+                highCloudCol = new Color(0.84f, 0.90f, 0.94f, 0.36f);
+                _activeExtSunColor = SunExtDryColor;
+                _activeExtSunIntensity = SunExtDryIntensity;
+                landmarkLightMult = 1.0f;
+            }
+
+            _activeSkyBaseExposure = skyExposure;
+
             var mainCam = ExpansionSceneCache.GetFirstPersonCamera();
             if (mainCam != null)
             {
                 mainCam.clearFlags = CameraClearFlags.Skybox;
-                mainCam.backgroundColor = isRain
-                    ? new Color(0.18f, 0.23f, 0.34f, 1f)
-                    : new Color(0.42f, 0.51f, 0.62f, 1f);
+                mainCam.backgroundColor = camBg;
             }
-
-            Color fogCol = isRain
-                ? new Color(0.072f, 0.104f, 0.168f, 1f)
-                : new Color(0.156f, 0.254f, 0.336f, 1f);
 
             // CRITICAL: Blue Prince strips FOG_LINEAR and FOG_EXP2 from all Bequest & UltimateBillboard shaders
             // at build time — ONLY FogMode.Exponential (FOG_EXP) is compiled! Matches vanilla level2 (0.0060).
@@ -598,34 +750,54 @@ namespace BluePrinceExpansion.World
             RenderSettings.fogMode = FogMode.Exponential;
             RenderSettings.fogColor = fogCol;
             // Belvedere-calibrated exponential mist: Market Square (0-45m) stays crisp while distant 3D
-            // landmarks (~225-295m) & foothill ridges melt into 78-90% watercolor alpine haze.
-            RenderSettings.fogDensity = isRain ? 0.0080f : 0.0068f;
+            // landmarks (~225-295m) & foothill ridges melt into 78-90% watercolor alpine haze (or 0.032 dense Black fog).
+            RenderSettings.fogDensity = fogDensity;
 
             // Clone vanilla Blue_Prince_Skybox_gradient so Reddington can tune weather tint/exposure/fog
             // while keeping all 6 crisp 2048x2048 vanilla faces — including Mount Holly's South silhouette (_RightTex)!
-            ApplyReddingtonSkybox(isRain, fogCol, mainCam);
+            ApplyReddingtonSkybox(skyTint, skyExposure, skyFogMult, horizonGrad, mainCam);
 
-            // Keep distant Layer-11 3D landmarks gently luminous through thicker rainy haze (vanilla Belvedere Point Light trick!)
-            SyncDistantLandmarkLighting(isRain);
+            // Harmonize drifting valley mist & high sky clouds with active weather palette
+            if (_reddingtonValleyMistMat != null && _reddingtonValleyMistMat.HasProperty("_Color"))
+                _reddingtonValleyMistMat.SetColor("_Color", valleyMistCol);
+            if (_reddingtonHighCloudMat != null && _reddingtonHighCloudMat.HasProperty("_Color"))
+                _reddingtonHighCloudMat.SetColor("_Color", highCloudCol);
+
+            // Calibrate distant Layer-11 3D landmark lights (luminous through rain, dimmed in dense Black fog!)
+            SyncDistantLandmarkLighting(landmarkLightMult);
 
             // Smoothly sync Hartley's House doorway/interior sun & ambient lighting (prevents porch-view white blowout & threshold snap!)
             UpdateHartleyInteriorLighting(snap: !_hasSavedAmbientLight);
 
             if (_weatherParticlesGo != null)
             {
-                bool isWindy = WeatherAndGroundsController.ActiveWeatherColor == MoraJaiColor.Green ||
-                               MoraJaiHouseManager.ActivatedColorToday == MoraJaiColor.Green;
+                // EstateWeatherVisuals now runs full player-following 3D weather particles for ALL 8 colors across
+                // all of Reddington (respecting RoofBlocker_* & Hartley's House interior). Keep legacy static
+                // RainParticles/WindLeafParticles strictly as a fallback when EstateWeatherVisuals has no particle system.
+                bool useLegacyParticles = !EstateWeatherVisuals.HasActiveParticleSystem;
+                bool isWindy = activeWeather == MoraJaiColor.Green;
                 var rainObj = _weatherParticlesGo.transform.Find("RainParticles");
                 var leafObj = _weatherParticlesGo.transform.Find("WindLeafParticles");
                 var steamObj = _weatherParticlesGo.transform.Find("BistroTeacupSteam");
-                if (rainObj != null) rainObj.gameObject.SetActive(isRain);
-                if (leafObj != null) leafObj.gameObject.SetActive(!isRain && isWindy);
-                if (steamObj != null) steamObj.gameObject.SetActive(!isRain);
+                if (rainObj != null) rainObj.gameObject.SetActive(useLegacyParticles && isRain);
+                if (leafObj != null) leafObj.gameObject.SetActive(useLegacyParticles && !isRain && isWindy);
+                if (steamObj != null) steamObj.gameObject.SetActive(!isWetStreet);
             }
+
+            ResolveReddingtonWeatherAudioSpec(
+                activeWeather,
+                out string vanClipName,
+                out float vanVol,
+                out float vanPitch,
+                out float ambienceVol,
+                out bool useRainyWhisper);
+            _activeExtBedBaseVol = vanVol;
+            _activeExtBedBasePitch = vanPitch;
+            _activeAmbienceBaseVol = ambienceVol;
 
             if (_ambienceAudio != null)
             {
-                var targetClip = isRain ? _ambienceRainyClip : _ambienceWindyClip;
+                var targetClip = useRainyWhisper ? _ambienceRainyClip : _ambienceWindyClip;
                 if (targetClip != null && _ambienceAudio.clip != targetClip)
                 {
                     _ambienceAudio.clip = targetClip;
@@ -635,7 +807,7 @@ namespace BluePrinceExpansion.World
 
             if (_vanExtBedAudio != null)
             {
-                var vanClip = ExpansionAudioService.GetClip(isRain ? "Freezer_melt_loop_II" : "Front_Drive_Medium_Wind_Loop");
+                var vanClip = ExpansionAudioService.GetClip(vanClipName);
                 if (vanClip != null && _vanExtBedAudio.clip != vanClip)
                 {
                     _vanExtBedAudio.clip = vanClip;
@@ -644,9 +816,9 @@ namespace BluePrinceExpansion.World
             }
         }
 
-        private void SyncReddingtonWeatherSpecular(bool isRain)
+        private void SyncReddingtonWeatherSpecular(bool isWet)
         {
-            int desired = isRain ? 1 : 0;
+            int desired = isWet ? 1 : 0;
             if (_appliedRainSpecularState == desired) return;
             _appliedRainSpecularState = desired;
 
@@ -654,11 +826,11 @@ namespace BluePrinceExpansion.World
             {
                 var entry = _weatherSpecMaterials[i];
                 if (entry.Mat == null) continue;
-                entry.Mat.SetFloat("_SpecularOpacity", isRain ? entry.RainSpec : entry.DrySpec);
+                entry.Mat.SetFloat("_SpecularOpacity", isWet ? entry.RainSpec : entry.DrySpec);
             }
         }
 
-        private void ApplyReddingtonSkybox(bool isRain, Color fogCol, Camera mainCam)
+        private void ApplyReddingtonSkybox(Color skyTint, float skyExposure, float skyFogMult, Color horizonGrad, Camera mainCam)
         {
             if (!_hasSavedVanillaSkybox && RenderSettings.skybox != null && RenderSettings.skybox != _reddingtonSkyboxMat)
             {
@@ -684,14 +856,13 @@ namespace BluePrinceExpansion.World
 
             if (_reddingtonSkyboxMat != null)
             {
+                float lightningSurge = EstateWeatherVisuals.ActiveLightningSurge01;
                 if (_reddingtonSkyboxMat.HasProperty("_Tint"))
-                    _reddingtonSkyboxMat.SetColor("_Tint", isRain
-                        ? new Color(0.24f, 0.31f, 0.44f, 1f)
-                        : new Color(0.38f, 0.55f, 0.67f, 1f));
+                    _reddingtonSkyboxMat.SetColor("_Tint", skyTint);
                 if (_reddingtonSkyboxMat.HasProperty("_Exposure"))
-                    _reddingtonSkyboxMat.SetFloat("_Exposure", isRain ? 0.72f : 0.94f);
+                    _reddingtonSkyboxMat.SetFloat("_Exposure", Mathf.Lerp(skyExposure, 1.85f, lightningSurge));
                 if (_reddingtonSkyboxMat.HasProperty("_FogMult"))
-                    _reddingtonSkyboxMat.SetFloat("_FogMult", isRain ? 0.58f : 0.48f);
+                    _reddingtonSkyboxMat.SetFloat("_FogMult", skyFogMult);
                 if (RenderSettings.skybox != _reddingtonSkyboxMat)
                     RenderSettings.skybox = _reddingtonSkyboxMat;
             }
@@ -705,7 +876,7 @@ namespace BluePrinceExpansion.World
                     _savedSkyGradient = _cachedSkyboxRenderer.GradientColor;
                     _hasSavedSkyGradient = true;
                 }
-                _cachedSkyboxRenderer.GradientColor = fogCol;
+                _cachedSkyboxRenderer.GradientColor = horizonGrad;
             }
         }
 
@@ -796,13 +967,22 @@ namespace BluePrinceExpansion.World
             // Gentle acoustic muffling under outdoor archways/alcoves (0.45) and full muffling inside Hartley's House (1.0)
             float audioCoverBlend = Mathf.Max(_hartleyInteriorBlend, underCover ? 0.45f : 0f);
 
+            Color extAmb = EstateWeatherVisuals.GetTargetAmbientLight(_activeWeatherColor, _savedAmbientLight);
             Color interiorAmb = new Color(0.28f, 0.26f, 0.24f, 1f);
-            RenderSettings.ambientLight = Color.Lerp(_savedAmbientLight, interiorAmb, _hartleyInteriorBlend);
+            RenderSettings.ambientLight = Color.Lerp(extAmb, interiorAmb, _hartleyInteriorBlend);
+
+            float lightningSurge = EstateWeatherVisuals.ActiveLightningSurge01;
+            if (_reddingtonSkyboxMat != null && _reddingtonSkyboxMat.HasProperty("_Exposure"))
+            {
+                float targetExp = Mathf.Lerp(_activeSkyBaseExposure, 1.85f, lightningSurge);
+                if (Mathf.Abs(_reddingtonSkyboxMat.GetFloat("_Exposure") - targetExp) > 0.005f)
+                    _reddingtonSkyboxMat.SetFloat("_Exposure", targetExp);
+            }
 
             if (_sunLight != null)
             {
-                Color extColor = _isRainCached ? SunExtRainColor : SunExtDryColor;
-                float extIntensity = _isRainCached ? SunExtRainIntensity : SunExtDryIntensity;
+                Color extColor = Color.Lerp(_activeExtSunColor, new Color(1.0f, 0.97f, 0.82f, 1f), lightningSurge);
+                float extIntensity = Mathf.Lerp(_activeExtSunIntensity, 1.25f, lightningSurge);
                 Color intColor = new Color(0.55f, 0.62f, 0.74f, 1f);
                 _sunLight.color = Color.Lerp(extColor, intColor, _hartleyInteriorBlend);
                 _sunLight.intensity = Mathf.Lerp(extIntensity, 0.09f, _hartleyInteriorBlend);
@@ -812,13 +992,13 @@ namespace BluePrinceExpansion.World
             float indoorPitch = Mathf.Lerp(1.0f, 0.85f, audioCoverBlend);
             if (_ambienceAudio != null)
             {
-                _ambienceAudio.volume = Mathf.Lerp(_isRainCached ? 0.14f : 0.07f, 0.020f, audioCoverBlend);
+                _ambienceAudio.volume = Mathf.Lerp(_activeAmbienceBaseVol, 0.020f, audioCoverBlend);
                 _ambienceAudio.pitch = indoorPitch;
             }
             if (_vanExtBedAudio != null)
             {
-                _vanExtBedAudio.volume = Mathf.Lerp(_isRainCached ? 0.24f : 0.20f, 0.040f, audioCoverBlend);
-                _vanExtBedAudio.pitch = indoorPitch;
+                _vanExtBedAudio.volume = Mathf.Lerp(_activeExtBedBaseVol, 0.040f, audioCoverBlend);
+                _vanExtBedAudio.pitch = _activeExtBedBasePitch * indoorPitch;
             }
             if (_valetIndoorAudio != null)
                 _valetIndoorAudio.volume = Mathf.Lerp(0f, 0.16f, _hartleyInteriorBlend);
@@ -1391,9 +1571,8 @@ namespace BluePrinceExpansion.World
             _distantLandmarkLights.Add((l, dryIntensity));
         }
 
-        private void SyncDistantLandmarkLighting(bool isRain)
+        private void SyncDistantLandmarkLighting(float mult)
         {
-            float mult = isRain ? 1.10f : 1.0f;
             for (int i = 0; i < _distantLandmarkLights.Count; i++)
             {
                 var entry = _distantLandmarkLights[i];
@@ -1761,18 +1940,28 @@ namespace BluePrinceExpansion.World
 
         private void StartAmbienceAudio()
         {
-            bool isRain = WeatherAndGroundsController.ActiveWeatherColor == MoraJaiColor.Purple ||
-                          MoraJaiHouseManager.ActivatedColorToday == MoraJaiColor.Purple;
+            MoraJaiColor activeWeather = GetActiveWeatherColor();
+            bool isRain = activeWeather == MoraJaiColor.Purple;
+            ResolveReddingtonWeatherAudioSpec(
+                activeWeather,
+                out string vanClipName,
+                out float vanVol,
+                out float vanPitch,
+                out float ambienceVol,
+                out bool useRainyWhisper);
+            _activeExtBedBaseVol = vanVol;
+            _activeExtBedBasePitch = vanPitch;
+            _activeAmbienceBaseVol = ambienceVol;
 
             if (_ambienceAudio != null)
             {
-                _ambienceAudio.clip = isRain ? _ambienceRainyClip : _ambienceWindyClip;
+                _ambienceAudio.clip = useRainyWhisper ? _ambienceRainyClip : _ambienceWindyClip;
                 if (!_ambienceAudio.isPlaying) _ambienceAudio.Play();
             }
 
             if (_vanExtBedAudio != null)
             {
-                var vanClip = ExpansionAudioService.GetClip(isRain ? "Freezer_melt_loop_II" : "Front_Drive_Medium_Wind_Loop");
+                var vanClip = ExpansionAudioService.GetClip(vanClipName);
                 if (vanClip != null) _vanExtBedAudio.clip = vanClip;
                 if (_vanExtBedAudio.clip != null && !_vanExtBedAudio.isPlaying) _vanExtBedAudio.Play();
             }

@@ -925,16 +925,12 @@ namespace BluePrinceExpansion.Powers
 
         private void HandoffAirDropToReddington()
         {
-            NativeBlueprintUi.HideParagliderWings();
             NativeBlueprintUi.SetScreenCurtain(1f);
 
-            // Restore controller enabled flags cleanly before handing off to ReddingtonZoneController under black curtain
-            if (_lockedCc != null) _lockedCc.enabled = true;
+            // Keep controller frozen across the 1-frame handoff into ReddingtonZoneController.EnterReddingtonByGlider()
+            // (which immediately freezes/owns the player for the Reddington gliding arrival sequence and restores controls on touchdown).
             if (_lockedFpc != null)
-            {
                 _lockedFpc.m_MoveDir = Vector3.zero;
-                _lockedFpc.enabled = true;
-            }
 
             _phase = AirDropPhase.None;
             _phaseElapsed = 0f;
@@ -946,7 +942,7 @@ namespace BluePrinceExpansion.Powers
             _lockedCam = null;
             IsAirDropActive = false;
 
-            CustomZoneTransitionController.SuppressNextStepDeduction();
+            CustomZoneTransitionController.SuppressNextStepDeduction(10.0f);
             ReddingtonZoneController.EnterReddingtonByGlider();
         }
 

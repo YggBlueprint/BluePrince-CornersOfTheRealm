@@ -262,11 +262,46 @@ namespace BluePrinceExpansion.Powers
 
         private void GlideToReddington()
         {
-            if (_usesRemainingToday <= 0 || !SigilManager.IsEquipped(RealmId.Nuance)) return;
+            if (_usesRemainingToday <= 0 || !SigilManager.IsEquipped(RealmId.Nuance) || _phase != AirDropPhase.None) return;
+
+            var player = FindPlayer();
+            if (player == null)
+            {
+                _usesRemainingToday = Math.Max(0, _usesRemainingToday - 1);
+                World.ExpansionAudioService.PlayOneShot2D("Wing Flutter", 0.68f, 0.95f, World.MixerBus.Gameplay);
+                World.CustomZoneTransitionController.SuppressNextStepDeduction(10.0f);
+                World.ReddingtonZoneController.EnterReddingtonByGlider();
+                return;
+            }
+
             _usesRemainingToday = Math.Max(0, _usesRemainingToday - 1);
-            World.ExpansionAudioService.PlayOneShot2D("Wing Flutter", 0.68f, 0.95f, World.MixerBus.Gameplay);
-            World.CustomZoneTransitionController.SuppressNextStepDeduction();
-            World.ReddingtonZoneController.EnterReddingtonByGlider();
+            _targetEntry = null;
+            _airDropToReddington = true;
+            _lockedPlayer = player;
+            _lockedCc = player.GetComponent<CharacterController>();
+            _lockedFpc = player.GetComponent<FirstPersonController>();
+            _lockedCam = BluePrinceFramework.Scene.GameSceneCache.GetPlayerCamera() ?? Camera.main;
+
+            _startPlayerPos = player.transform.position;
+            _lockedPlayerRot = player.transform.rotation;
+            _baseCamPitchDeg = _lockedCam != null ? NormalizeSignedAngle(_lockedCam.transform.localEulerAngles.x) : 0f;
+            _crouchStartY = _startPlayerPos.y;
+            _destPrepared = false;
+            _playedLandingSfx = false;
+
+            _phase = AirDropPhase.ClosingMenu;
+            _phaseElapsed = 0f;
+            IsAirDropActive = true;
+
+            EnforceCameraAndPositionLock(_startPlayerPos, _baseCamPitchDeg);
+            NativeBlueprintUi.HideParagliderWings();
+            NativeBlueprintUi.SetScreenCurtain(0f);
+            ExpansionCore.DebugInfo("[NuanceParaglider] Starting Blueprint-triggered wing takeoff toward Reddington!");
+        }
+
+        internal static void PlaySoftLandingAudio()
+        {
+            PlaySfx(EnsureSoftLandClip(), 0.55f);
         }
 
         private bool TryWarpToCoord(string coord)

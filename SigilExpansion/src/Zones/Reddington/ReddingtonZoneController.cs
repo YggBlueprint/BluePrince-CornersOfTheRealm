@@ -228,8 +228,9 @@ namespace BluePrinceExpansion.World
         private static ReddingtonZoneController _instance;
 
         public static bool IsInReddington { get; private set; }
-        public static bool IsDriveSequenceActive => _instance != null && (_instance._carDrivePhase != CarDrivePhase.Idle || _instance._pendingEntry);
+        public static bool IsDriveSequenceActive => _instance != null && (_instance._carDrivePhase != CarDrivePhase.Idle || _instance._glidePhase != GlideArrivalPhase.Idle || _instance._pendingEntry);
         public static bool IsPlayerIndoorsInReddington => IsInReddington && _instance != null && _instance._hartleyInteriorBlend >= 0.55f;
+        public static bool IsPlayerUnderCoverInReddington => IsInReddington && _instance != null && _instance._underReddingtonCover;
         public static bool ArrivedByCarToday { get; private set; }
         public static int CarScratchesToday { get; private set; }
 
@@ -319,6 +320,13 @@ namespace BluePrinceExpansion.World
         private float _nextReddingtonCoverProbeAt;
         private float _hartleyInteriorBlend;
         private bool _isRainCached;
+        private MoraJaiColor _activeWeatherColor = MoraJaiColor.None;
+        private Color _activeExtSunColor = SunExtDryColor;
+        private float _activeExtSunIntensity = SunExtDryIntensity;
+        private float _activeSkyBaseExposure = 0.94f;
+        private float _activeAmbienceBaseVol = 0.07f;
+        private float _activeExtBedBaseVol = 0.20f;
+        private float _activeExtBedBasePitch = 1.0f;
         private int _appliedRainSpecularState = -1;
         private Color _savedAmbientLight;
         private bool _hasSavedAmbientLight;
@@ -338,7 +346,7 @@ namespace BluePrinceExpansion.World
 
             public string Id => WorldZoneIds.Reddington;
             public bool IsBaseZone => false;
-            public bool IsTransitionSuppressed => _owner._carDrivePhase != CarDrivePhase.Idle || _owner._pendingEntry;
+            public bool IsTransitionSuppressed => _owner._carDrivePhase != CarDrivePhase.Idle || _owner._glidePhase != GlideArrivalPhase.Idle || _owner._pendingEntry;
 
             public bool ContainsPosition(Vector3 worldPos) => IsPositionInsideReddingtonBounds(worldPos);
             public void OnEnterZone(WorldZoneTransitionContext ctx) => _owner.OnEnterReddingtonZone(ctx);
@@ -407,6 +415,13 @@ namespace BluePrinceExpansion.World
                 _nextReddingtonCoverProbeAt = 0f;
                 _hartleyInteriorBlend = 0f;
                 _isRainCached = false;
+                _activeWeatherColor = MoraJaiColor.None;
+                _activeExtSunColor = SunExtDryColor;
+                _activeExtSunIntensity = SunExtDryIntensity;
+                _activeSkyBaseExposure = 0.94f;
+                _activeAmbienceBaseVol = 0.07f;
+                _activeExtBedBaseVol = 0.20f;
+                _activeExtBedBasePitch = 1.0f;
                 _appliedRainSpecularState = -1;
                 _enteredValetCourtyardToday = false;
                 _reddingtonMusicPlayedToday = false;
@@ -431,6 +446,9 @@ namespace BluePrinceExpansion.World
         private void CleanupDayObjects()
         {
             CancelGarageCarDriveSequence();
+            CancelGlideArrivalSequence();
+            _glideWindAudio = null;
+            _glideHudCam = null;
             if (_garageCarCutRecords.Count > 0)
             {
                 for (int i = 0; i < _garageCarCutRecords.Count; i++)
@@ -565,6 +583,14 @@ namespace BluePrinceExpansion.World
                 if (_carDrivePhase != CarDrivePhase.Idle)
                 {
                     TickGarageCarDriveSequence();
+                    return;
+                }
+
+                // 1a-2. Tick cinematic first-person paraglider approach into Reddington Market
+                if (_glidePhase != GlideArrivalPhase.Idle)
+                {
+                    UpdateReddingtonSceneryMotion();
+                    TickGlideArrivalSequence();
                     return;
                 }
 
@@ -705,10 +731,13 @@ namespace BluePrinceExpansion.World
         {
             if (byCar)
                 ExpansionAudioService.PlayOneShot2D("Car Door", 0.72f, 1.0f, MixerBus.Gameplay);
+            else
+                FreezePlayerForGlideArrival();
+
             EnsureBackgroundParseStarted();
             _pendingEntry = true;
             _pendingByCar = byCar;
-            _pendingCurtainTimer = 0.25f;
+            _pendingCurtainTimer = byCar ? 0.25f : 0.42f;
             NativeBlueprintUi.SetScreenCurtain(1f);
         }
 
@@ -724,21 +753,31 @@ namespace BluePrinceExpansion.World
                 return;
 
             _pendingEntry = false;
+            bool startGlideArrival = !_pendingByCar;
             try
             {
-                CompleteEntryToReddington(_pendingByCar);
+                CompleteEntryToReddington(_pendingByCar, snapshotReturnPose: true, skipPlayerWarp: startGlideArrival);
+                if (startGlideArrival && IsInReddington)
+                {
+                    if (BeginGlideArrivalSequence())
+                        return;
+
+                    // Safe fallback if glide arrival rig could not initialize
+                    Vector3 fallbackPos = ReddingtonOrigin + LocalGliderSpawn + new Vector3(0f, 1.05f, 0f);
+                    WarpPlayerClean(fallbackPos, 0.0f);
+                }
             }
             catch (Exception ex)
             {
                 ExpansionCore.Log.Error($"[Reddington] CompleteEntryToReddington failed: {ex}");
             }
-            finally
-            {
-                NativeBlueprintUi.SetScreenCurtain(0f);
-            }
+
+            if (startGlideArrival)
+                ReleasePlayerAfterGlideArrival();
+            NativeBlueprintUi.SetScreenCurtain(0f);
         }
 
-        private void CompleteEntryToReddington(bool byCar, bool snapshotReturnPose = true)
+        private void CompleteEntryToReddington(bool byCar, bool snapshotReturnPose = true, bool skipPlayerWarp = false)
         {
             // Snapshot return pose in Garage BEFORE isolating if arriving by car
             if (byCar && snapshotReturnPose)
@@ -797,13 +836,16 @@ namespace BluePrinceExpansion.World
                 OnEnterReddingtonZone(new WorldZoneTransitionContext(WorldZoneIds.Reddington, WorldZoneIds.Reddington, "ReEnter"));
             }
 
-            // Warp player cleanly onto verified floor anchor with exact facing
-            Vector3 spawnPos = byCar
-                ? ReddingtonOrigin + LocalCarArrivalPos + new Vector3(0f, 1.05f, 0f)
-                : ReddingtonOrigin + LocalGliderSpawn + new Vector3(0f, 1.05f, 0f);
-            float spawnYaw = byCar ? 82.0f : 0.0f; // Car: look East into Market; Glider: look North at Bell Tower
+            if (!skipPlayerWarp)
+            {
+                // Warp player cleanly onto verified floor anchor with exact facing
+                Vector3 spawnPos = byCar
+                    ? ReddingtonOrigin + LocalCarArrivalPos + new Vector3(0f, 1.05f, 0f)
+                    : ReddingtonOrigin + LocalGliderSpawn + new Vector3(0f, 1.05f, 0f);
+                float spawnYaw = byCar ? 82.0f : 0.0f; // Car: look East into Market; Glider: look North at Bell Tower
 
-            WarpPlayerClean(spawnPos, spawnYaw);
+                WarpPlayerClean(spawnPos, spawnYaw);
+            }
             ExpansionCore.DebugInfo($"[Reddington] Entered Reddington (byCar={byCar}, scratchesToday={CarScratchesToday}, weather={WeatherAndGroundsController.ActiveWeatherColor}).");
         }
 
@@ -825,6 +867,17 @@ namespace BluePrinceExpansion.World
             {
                 NativeBlueprintUi.SetScreenCurtain(0f);
             }
+        }
+
+        /// <summary>
+        /// Immediately re-syncs Reddington's skybox, fog, lighting, shops, and audio whenever
+        /// EstateWeatherVisuals changes the active Mora-Jai weather while the player is in Reddington.
+        /// </summary>
+        internal static void NotifyWeatherChanged()
+        {
+            if (_instance == null || !IsInReddington) return;
+            _instance._appliedRainSpecularState = -1;
+            _instance.ApplyReddingtonWeatherState();
         }
 
         /// <summary>
@@ -1024,6 +1077,10 @@ namespace BluePrinceExpansion.World
                 {
                     CancelGarageCarDriveSequence();
                 }
+                if (_glidePhase != GlideArrivalPhase.Idle || _glidePlayerFrozen)
+                {
+                    CancelGlideArrivalSequence();
+                }
             }
 
             NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
@@ -1058,6 +1115,7 @@ namespace BluePrinceExpansion.World
             _underReddingtonCover = false;
             _hartleyInteriorBlend = 0f;
             IsInReddington = false;
+            EstateWeatherVisuals.NotifyReturnedToEstate();
         }
 
         private void CompleteReturnToGarageUnderBlack()

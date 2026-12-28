@@ -293,8 +293,21 @@ namespace BluePrinceExpansion.Chess
             _instance.RefreshEntranceBoardPieces();
             _instance._bpRedChessShownTrialId = "__dirty__";
             _instance._nextEntranceBoardRetry = 0f;
-            if (BlueChessActiveToday) _instance.TintChessPieces(isBlueMode: true);
-            else if (RedChessActiveToday) _instance.TintChessPieces(isBlueMode: false);
+            _instance.ResetBakedChessTrackingForReload();
+            if (BlueChessActiveToday)
+            {
+                _instance.EnsureLitTileMaterial(isBlue: true);
+                _instance._nextTintSweep = Time.unscaledTime + 0.15f;
+                _instance._nextBakeRetryAt = Time.unscaledTime + 0.25f;
+                _instance.TintChessPieces(isBlueMode: true, forceDiscover: true);
+            }
+            if (RedChessActiveToday)
+            {
+                _instance.EnsureLitTileMaterial(isBlue: false);
+                _instance._nextTintSweep = Time.unscaledTime + 0.15f;
+                _instance._nextBakeRetryAt = Time.unscaledTime + 0.25f;
+                _instance.TintChessPieces(isBlueMode: false, forceDiscover: true);
+            }
         }
 
         private bool _initialized;
@@ -374,6 +387,23 @@ namespace BluePrinceExpansion.Chess
             public Mesh OriginalMesh;
             public Mesh ClonedMesh;
             public Material[] OriginalMaterials;
+            public Material[] PaintedMaterials;
+            public Material PaintedMaterial;
+            public int PaintedMaterialIndex;
+        }
+
+        private sealed class TrackedBakedChessRoom
+        {
+            public int Key;
+            public Transform RoomTf;
+            public Room RoomComp;
+            public string CleanName;
+            public bool IsBlueMode;
+            public bool IsOuterRoom;
+            public List<BakedChessSpec> Specs;
+            public List<OriginalBakedMeshRecord> Records;
+            public bool WasLoaded;
+            public int LoadedScanAttempts;
         }
 
         // Complete ground-truth table of all 32 vanilla chess piece rooms (16 White + 16 Black)
@@ -436,9 +466,34 @@ namespace BluePrinceExpansion.Chess
                 }
                 list.Add(spec);
             }
-            if (dict.TryGetValue("Her Ladyships Chamber", out var hlc)) dict["Her Ladyship's Chamber"] = hlc;
+            if (dict.TryGetValue("Her Ladyships Chamber", out var hlc))
+            {
+                dict["Her Ladyship's Chamber"] = hlc;
+                dict["Ladyship's Chamber"] = hlc;
+            }
             if (dict.TryGetValue("The Armory", out var arm)) dict["Armory"] = arm;
             if (dict.TryGetValue("Throne Room", out var thr)) dict["Throne of the Blue Prince"] = thr;
+            if (dict.TryGetValue("Security", out var sec)) dict["Security Room"] = sec;
+            if (dict.TryGetValue("Lost & Found", out var lf)) dict["Lost and Found"] = lf;
+            if (dict.TryGetValue("Walk-In Closet", out var wic)) dict["Walk In Closet"] = wic;
+            if (dict.TryGetValue("Guest Bedroom", out var gb))
+            {
+                dict["Geist Bedroom"] = gb;
+                dict["Quest Bedroom"] = gb;
+                dict["Guess Bedroom"] = gb;
+            }
+            if (dict.TryGetValue("Nursery", out var nur))
+            {
+                dict["Nurse's Station"] = nur;
+                dict["Nurses Station"] = nur;
+                dict["Indoor Nursery"] = nur;
+            }
+            if (dict.TryGetValue("Nook", out var nk))
+            {
+                dict["Reading Nook"] = nk;
+                dict["Breakfast Nook"] = nk;
+            }
+            if (dict.TryGetValue("Parlor", out var par)) dict["Funeral Parlor"] = par;
             return dict;
         }
 
@@ -449,17 +504,33 @@ namespace BluePrinceExpansion.Chess
                 dict[AllVanillaBakedChessSpecs[i].RoomName] = AllVanillaBakedChessSpecs[i].IsWhite;
             dict["Her Ladyship's Chamber"] = true;
             dict["Ladyship's Chamber"] = true;
+            dict["Security Room"] = true;
+            dict["Geist Bedroom"] = true;
+            dict["Quest Bedroom"] = true;
+            dict["Guess Bedroom"] = true;
+            dict["Nurse's Station"] = true;
+            dict["Nurses Station"] = true;
+            dict["Indoor Nursery"] = true;
+            dict["Reading Nook"] = true;
+            dict["Breakfast Nook"] = true;
             dict["Armory"] = false;
             dict["Throne of the Blue Prince"] = false;
             dict["Lost and Found"] = false;
             dict["Walk In Closet"] = false;
+            dict["Funeral Parlor"] = false;
             return dict;
         }
 
         private readonly HashSet<int> _tintedBlueRenderers = new HashSet<int>();
         private readonly HashSet<int> _tintedRedRenderers = new HashSet<int>();
         private readonly HashSet<int> _paintedBakedFilterIds = new HashSet<int>();
-        private readonly Dictionary<int, int> _pendingBakedRoomAttempts = new Dictionary<int, int>();
+        private readonly List<TrackedBakedChessRoom> _trackedBakedChessRooms = new List<TrackedBakedChessRoom>(16);
+        private readonly HashSet<int> _trackedBakedRoomKeys = new HashSet<int>();
+        private readonly HashSet<int> _scannedStandaloneRoomIds = new HashSet<int>();
+        private int _lastBlueChessPoolCount = -1;
+        private int _lastRedChessPoolCount = -1;
+        private Transform _cachedStandaloneCullingTf;
+        private float _standaloneCullingRetryAt;
         private readonly List<OriginalBakedMeshRecord> _originalBakedMeshes = new List<OriginalBakedMeshRecord>();
         private readonly Dictionary<int, (Renderer Renderer, Material[] OriginalMats)> _originalMaterialsByRendererId =
             new Dictionary<int, (Renderer, Material[])>();
@@ -630,7 +701,13 @@ namespace BluePrinceExpansion.Chess
                 _tintedBlueRenderers.Clear();
                 _tintedRedRenderers.Clear();
                 _paintedBakedFilterIds.Clear();
-                _pendingBakedRoomAttempts.Clear();
+                _trackedBakedChessRooms.Clear();
+                _trackedBakedRoomKeys.Clear();
+                _scannedStandaloneRoomIds.Clear();
+                _lastBlueChessPoolCount = -1;
+                _lastRedChessPoolCount = -1;
+                _cachedStandaloneCullingTf = null;
+                _standaloneCullingRetryAt = 0f;
                 DestroyClonedBakedMeshesOnNewDay();
                 _originalMaterialsByRendererId.Clear();
 
@@ -792,18 +869,20 @@ namespace BluePrinceExpansion.Chess
                     }
                 }
 
-                // Event-driven tinting pass + Addressables streaming retry for newly drafted chess rooms
+                // Event-driven room discovery + lightweight Addressables streaming sync for all chess rooms.
+                // Distant rooms unload their meshes (Room.IsRoomSet == false, sharedMesh == null) and reload
+                // original meshes when the player approaches; never permanently blacklist an unloaded room,
+                // and immediately re-bind cached split meshes / tinted materials upon reload.
                 if (BlueChessActiveToday || RedChessActiveToday)
                 {
-                    bool triggerSweep = (_nextTintSweep > 0f && now >= _nextTintSweep);
-                    bool retryPending = (_pendingBakedRoomAttempts.Count > 0 && now >= _nextBakeRetryAt);
-                    if (triggerSweep || retryPending)
+                    bool forceDiscover = (_nextTintSweep > 0f && now >= _nextTintSweep);
+                    bool pollStreaming = (now >= _nextBakeRetryAt);
+                    if (forceDiscover || pollStreaming)
                     {
                         _nextTintSweep = 0f;
-                        _nextBakeRetryAt = now + 0.55f;
-                        if (BlueChessActiveToday) TintChessPieces(isBlueMode: true);
-                        if (RedChessActiveToday) TintChessPieces(isBlueMode: false);
-                        PruneCompletedPendingBakedRooms();
+                        _nextBakeRetryAt = now + 0.25f;
+                        if (BlueChessActiveToday) TintChessPieces(isBlueMode: true, forceDiscover: forceDiscover);
+                        if (RedChessActiveToday) TintChessPieces(isBlueMode: false, forceDiscover: forceDiscover);
                     }
                 }
             }
@@ -826,8 +905,8 @@ namespace BluePrinceExpansion.Chess
                     BlueChessActiveToday = true;
                     EnsureLitTileMaterial(isBlue: true);
                     _nextTintSweep = Time.unscaledTime + 0.15f;
-                    _nextBakeRetryAt = Time.unscaledTime + 0.55f;
-                    TintChessPieces(isBlueMode: true);
+                    _nextBakeRetryAt = Time.unscaledTime + 0.25f;
+                    TintChessPieces(isBlueMode: true, forceDiscover: true);
                     ExpansionCore.DebugInfo("[ExpandedChess] Blue Chess awakened via Mora-Jai Blue corners.");
                 }
                 else if (color == MoraJaiColor.Red)
@@ -835,8 +914,8 @@ namespace BluePrinceExpansion.Chess
                     RedChessActiveToday = true;
                     EnsureLitTileMaterial(isBlue: false);
                     _nextTintSweep = Time.unscaledTime + 0.15f;
-                    _nextBakeRetryAt = Time.unscaledTime + 0.55f;
-                    TintChessPieces(isBlueMode: false);
+                    _nextBakeRetryAt = Time.unscaledTime + 0.25f;
+                    TintChessPieces(isBlueMode: false, forceDiscover: true);
                     HideAlreadyShatteredRedPiecesOnBoard();
                     ExpansionCore.DebugInfo("[ExpandedChess] Red Chess awakened via Mora-Jai Red corners.");
                 }
@@ -853,6 +932,11 @@ namespace BluePrinceExpansion.Chess
             {
                 ScanNewlyDraftedRooms(force: true);
                 SigilManager.CheckDraftLock();
+                if (BlueChessActiveToday || RedChessActiveToday)
+                {
+                    _nextTintSweep = Time.unscaledTime + 0.15f;
+                    _nextBakeRetryAt = Time.unscaledTime + 0.25f;
+                }
             }
             catch (Exception ex)
             {
@@ -873,8 +957,12 @@ namespace BluePrinceExpansion.Chess
 
                 EvaluateActiveRedTrial();
 
-                if (BlueChessActiveToday) _nextTintSweep = Time.unscaledTime + 0.25f;
-                if (RedChessActiveToday) _nextTintSweep = Time.unscaledTime + 0.25f;
+                if (BlueChessActiveToday || RedChessActiveToday)
+                {
+                    ResetUnpaintedLoadedScanAttempts();
+                    _nextTintSweep = Time.unscaledTime + 0.15f;
+                    _nextBakeRetryAt = Time.unscaledTime + 0.20f;
+                }
             }
             catch (Exception ex)
             {
@@ -1583,16 +1671,31 @@ namespace BluePrinceExpansion.Chess
         }
 #endif
 
-        private void PruneCompletedPendingBakedRooms()
+        private void ResetBakedChessTrackingForReload()
         {
-            if (_pendingBakedRoomAttempts.Count == 0) return;
-            bool anyActive = false;
-            foreach (var kv in _pendingBakedRoomAttempts)
+            DestroyClonedBakedMeshesOnNewDay();
+            _paintedBakedFilterIds.Clear();
+            _trackedBakedChessRooms.Clear();
+            _trackedBakedRoomKeys.Clear();
+            _scannedStandaloneRoomIds.Clear();
+            _lastBlueChessPoolCount = -1;
+            _lastRedChessPoolCount = -1;
+            _cachedStandaloneCullingTf = null;
+            _standaloneCullingRetryAt = 0f;
+            _tintedBlueRenderers.Clear();
+            _tintedRedRenderers.Clear();
+            _originalMaterialsByRendererId.Clear();
+            _nextBakeRetryAt = 0f;
+        }
+
+        private void ResetUnpaintedLoadedScanAttempts()
+        {
+            for (int i = 0; i < _trackedBakedChessRooms.Count; i++)
             {
-                if (kv.Value >= 0) { anyActive = true; break; }
+                var entry = _trackedBakedChessRooms[i];
+                if (entry != null && (entry.Records.Count == 0 || entry.Specs.Count > 1))
+                    entry.LoadedScanAttempts = 0;
             }
-            if (!anyActive)
-                _nextBakeRetryAt = float.MaxValue;
         }
 
         private void RestoreOriginalChessPieceMaterials()
@@ -1614,7 +1717,11 @@ namespace BluePrinceExpansion.Chess
             }
             _originalBakedMeshes.Clear();
             _paintedBakedFilterIds.Clear();
-            _pendingBakedRoomAttempts.Clear();
+            _trackedBakedChessRooms.Clear();
+            _trackedBakedRoomKeys.Clear();
+            _scannedStandaloneRoomIds.Clear();
+            _lastBlueChessPoolCount = -1;
+            _lastRedChessPoolCount = -1;
             _nextBakeRetryAt = 0f;
 
             foreach (var kv in _originalMaterialsByRendererId)

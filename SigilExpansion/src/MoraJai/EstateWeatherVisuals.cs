@@ -29,7 +29,7 @@ namespace BluePrinceExpansion
     /// </summary>
     internal sealed class EstateWeatherVisuals
     {
-        private struct WeatherProfile
+        internal struct WeatherProfile
         {
             public Color SkyTint;
             public float SkyExposure;
@@ -48,7 +48,7 @@ namespace BluePrinceExpansion
             public WeatherParticleMode ParticleMode;
         }
 
-        private enum WeatherParticleMode
+        internal enum WeatherParticleMode
         {
             None,
             Rain,
@@ -58,6 +58,36 @@ namespace BluePrinceExpansion
             HeatMotes,
             BlackMist,
             SubtleSparkle
+        }
+
+        private static EstateWeatherVisuals _activeInstance;
+
+        internal static float ActiveLightningSurge01 { get; private set; }
+
+        internal static bool HasActiveParticleSystem =>
+            _activeInstance != null &&
+            _activeInstance._activeColor != MoraJaiColor.None &&
+            _activeInstance._particleSystem != null;
+
+        internal static bool TryGetProfile(MoraJaiColor color, out WeatherProfile profile)
+        {
+            if (color == MoraJaiColor.None)
+            {
+                profile = default;
+                return false;
+            }
+            profile = GetProfile(color);
+            return true;
+        }
+
+        internal static Color GetTargetAmbientLight(MoraJaiColor color, Color fallbackBase)
+        {
+            Color baseAmb = (_activeInstance != null && _activeInstance._baselineCaptured)
+                ? _activeInstance._baseAmbient
+                : fallbackBase;
+            if (!TryGetProfile(color, out var p))
+                return baseAmb;
+            return Color.Lerp(baseAmb, p.AmbientTint, p.AmbientLerp);
         }
 
         // Baseline snapshot (captured once per day/scene before any weather is applied)
@@ -94,6 +124,8 @@ namespace BluePrinceExpansion
         private BoxCollider _outerRoomRoofBox;
         private float _nextMaintainTime;
         private bool _wasSuppressedIndoors;
+        private bool _hasLastParticlePlayerPos;
+        private Vector3 _lastParticlePlayerPos;
         private bool _isIndoorsForAudio;
         private bool _isInPorchViewRoom;
         private float _nextOverheadRoofProbeAt;
@@ -159,6 +191,7 @@ namespace BluePrinceExpansion
 
         public void OnNewDay()
         {
+            _activeInstance = this;
             RestoreBaseline();
             DestroyRuntimeWeatherObjects();
 
@@ -174,19 +207,44 @@ namespace BluePrinceExpansion
             _baseLightIntensities.Clear();
             _lightningSurgeEnd = 0f;
             _lightningFlickerEnd = 0f;
+            _hasLastParticlePlayerPos = false;
+            ActiveLightningSurge01 = 0f;
+        }
+
+        internal static void NotifyReturnedToEstate()
+        {
+            var inst = _activeInstance;
+            if (inst == null || inst._activeColor == MoraJaiColor.None) return;
+            if (World.ReddingtonZoneController.IsInReddington || Orindia.B2WorldIsolator.IsIsolated) return;
+
+            inst.CaptureBaselineIfNeeded();
+            inst.ApplyAtmosphere(inst._activeProfile);
+            inst._nextMaintainTime = Time.unscaledTime + 0.35f;
         }
 
         public void ApplyWeather(MoraJaiColor color)
         {
-            CaptureBaselineIfNeeded();
-            RestoreBaseline();
+            _activeInstance = this;
+            bool inIsolatedZone = World.ReddingtonZoneController.IsInReddington || Orindia.B2WorldIsolator.IsIsolated;
+            if (!inIsolatedZone)
+            {
+                CaptureBaselineIfNeeded();
+                RestoreBaseline();
+            }
             DestroyRuntimeWeatherObjects();
+            ActiveLightningSurge01 = 0f;
 
             _activeColor = color;
-            if (color == MoraJaiColor.None) return;
+            if (color == MoraJaiColor.None)
+            {
+                if (World.ReddingtonZoneController.IsInReddington)
+                    World.ReddingtonZoneController.NotifyWeatherChanged();
+                return;
+            }
 
             _activeProfile = GetProfile(color);
-            ApplyAtmosphere(_activeProfile);
+            if (!inIsolatedZone)
+                ApplyAtmosphere(_activeProfile);
             SpawnParticlesForColor(color, _activeProfile.ParticleMode);
             SpawnWeatherAudioForColor(color);
 
@@ -196,8 +254,11 @@ namespace BluePrinceExpansion
                 _nextLightningTime = Time.unscaledTime + 2.5f;
             }
 
+            if (World.ReddingtonZoneController.IsInReddington)
+                World.ReddingtonZoneController.NotifyWeatherChanged();
+
             _nextMaintainTime = Time.unscaledTime + 0.35f;
-            ExpansionCore.DebugInfo($"[EstateWeatherVisuals] Applied outdoor weather for {color} (lights={_outdoorLights.Count}, skybox={(_weatherSkyboxMat != null)}, skyRenderer={(_skyboxRenderer != null)}, cloudMats={_cloudMaterials.Count}).");
+            ExpansionCore.DebugInfo($"[EstateWeatherVisuals] Applied outdoor weather for {color} (lights={_outdoorLights.Count}, skybox={(_weatherSkyboxMat != null)}, skyRenderer={(_skyboxRenderer != null)}, cloudMats={_cloudMaterials.Count}, inReddington={World.ReddingtonZoneController.IsInReddington}).");
         }
 
         public void OnUpdate()
@@ -251,13 +312,27 @@ namespace BluePrinceExpansion
                     }
                     else
                     {
+                        bool largeTeleport = _hasLastParticlePlayerPos && (p - _lastParticlePlayerPos).sqrMagnitude > 2500f;
+                        bool resumedFromIndoors = _wasSuppressedIndoors;
                         _wasSuppressedIndoors = false;
                         float yOffset = _activeProfile.ParticleMode == WeatherParticleMode.BlackMist ? 2.6f
                             : _activeProfile.ParticleMode == WeatherParticleMode.WindPetals ? 5.5f
                             : _activeProfile.ParticleMode == WeatherParticleMode.HeatMotes ? 2.5f
                             : 17.0f;
                         _particleHost.transform.position = new Vector3(p.x, p.y + yOffset, p.z);
+                        if (largeTeleport)
+                        {
+                            _particleSystem.Clear(true);
+                            _particleSystem.Simulate(1.8f, true, true);
+                            _particleSystem.Play();
+                        }
+                        else if (resumedFromIndoors)
+                        {
+                            _particleSystem.Play();
+                        }
                     }
+                    _lastParticlePlayerPos = p;
+                    _hasLastParticlePlayerPos = true;
                 }
             }
 
@@ -266,6 +341,10 @@ namespace BluePrinceExpansion
             {
                 UpdateLightning();
             }
+            else if (ActiveLightningSurge01 > 0f)
+            {
+                ActiveLightningSurge01 = 0f;
+            }
 
             // Periodically re-assert fog/skybox/clouds in case Blue Prince's /DAY FSM or /DAY/SYNKA PROJECT tweens time-of-day
             if (Time.unscaledTime >= _nextMaintainTime)
@@ -273,6 +352,42 @@ namespace BluePrinceExpansion
                 _nextMaintainTime = Time.unscaledTime + 0.35f;
                 MaintainAtmosphere();
             }
+        }
+
+        /// <summary>
+        /// True when the player is in a genuine subterranean area (B2, Reservoir, Basement, Precipice,
+        /// Sanctum, Drive Tunnel, Fountain spiral shaft) while preserving open-sky lower Estate Grounds
+        /// (Ruined Stairs down to Y=-8.1, Cliffside Path down to Y=-9.5, Campsite down to Y=-9.1,
+        /// Lower Driveway down to Y=-7.2, Apple Orchard down to Y=-4.9).
+        /// </summary>
+        private static bool IsUndergroundPosition(Vector3 p)
+        {
+            if (Orindia.B2WorldIsolator.IsIsolated)
+                return true;
+
+            // Deep underground strictly below all outdoor terrain (lowest outdoor floor is Cliffside Y=-9.46m -> player Y~-8.4m)
+            if (p.y < -10.5f)
+                return true;
+
+            // Beneath 5x9 Manor footprint (Below Foundation, Basement, subterranean shafts under Manor)
+            if (p.x >= 9.6f && p.x <= 60.4f && p.z >= 9.6f && p.z <= 100.4f && p.y < -2.5f)
+                return true;
+
+            // Enclosed cliffside Drive Tunnel (Step Terrain - Tunnel: X[63.5..74.6], Z[-7.7..53.6], Y[-9.5..-9.0])
+            if (p.x >= 63.2f && p.x <= 74.8f && p.z >= -7.7f && p.z <= 54.0f && p.y < -6.5f)
+                return true;
+
+            // Beneath Belvedere / Inner Sanctum / Sigil Rooms (surface above is Y >= -1.0m)
+            if (p.x >= 25.0f && p.x <= 95.0f && p.z >= 72.0f && p.z <= 145.0f && p.y < -5.5f)
+                return true;
+
+            // Fountain subterranean spiral stairwell beneath the drained Fountain basin at (35, -20)
+            float fdx = p.x - 35.0f;
+            float fdz = p.z + 20.0f;
+            if (fdx * fdx + fdz * fdz <= 20.25f && p.y < -4.2f)
+                return true;
+
+            return false;
         }
 
         private void EvaluateIndoorParticleState(
@@ -285,20 +400,30 @@ namespace BluePrinceExpansion
             inOpenSkyRoom = false;
             inPorchViewRoom = false;
 
-            // 1. Deep underground & subterranean stairwells/caverns (B1/B2/Reservoir/Precipice/Sanctum/Cistern)
-            //    West Riverbed is Y=-3.62 and Front Driveway is Y=-2.42, so -4.20 sits safely below all outdoor terrain.
-            if (p.y < -4.2f || Orindia.B2WorldIsolator.IsIsolated)
+            // 1. Reddington: run full 3D weather particles outdoors across the entire village (Market Square,
+            //    Glider Terrace, Mainway, Crossroads, Boardwalk, Upper Alley, Hartley's Courtyard), while
+            //    suppressing inside Hartley's House (Reddington's RoofBlocker_* colliders stop falling drops
+            //    cleanly on Hartley's roof, porch, North Archway, and shop overhangs).
+            if (World.ReddingtonZoneController.IsInReddington)
             {
-                suppressParticles = true;
-                indoorsForAudio = true;
+                bool indoorsHartley = World.ReddingtonZoneController.IsPlayerIndoorsInReddington;
+                bool underCover = World.ReddingtonZoneController.IsPlayerUnderCoverInReddington;
+                bool isCollidingPrecip =
+                    _activeProfile.ParticleMode == WeatherParticleMode.Rain ||
+                    _activeProfile.ParticleMode == WeatherParticleMode.Snow ||
+                    _activeProfile.ParticleMode == WeatherParticleMode.StormDrizzle ||
+                    _activeProfile.ParticleMode == WeatherParticleMode.WindPetals;
+                suppressParticles = indoorsHartley;
+                indoorsForAudio = indoorsHartley || underCover;
+                inPorchViewRoom = !indoorsHartley && underCover && isCollidingPrecip;
                 return;
             }
 
-            // 2. Reddington owns its own outdoor-bounded particle system & indoor Hartley's House detector
-            if (World.ReddingtonZoneController.IsInReddington)
+            // 2. Genuine underground & subterranean stairwells/caverns (B1/B2/Reservoir/Precipice/Sanctum/Drive Tunnel)
+            if (IsUndergroundPosition(p))
             {
                 suppressParticles = true;
-                indoorsForAudio = World.ReddingtonZoneController.IsPlayerIndoorsInReddington;
+                indoorsForAudio = true;
                 return;
             }
 
@@ -310,8 +435,8 @@ namespace BluePrinceExpansion
                 return;
             }
 
-            // 4. West Path Outer Room shed interior & drained Oasis spiral stairwell (covers both (-33.78, 10.12) and (-35.62, 11.37))
-            if (p.x >= -41.5f && p.x <= -28.5f && p.z >= 4.5f && p.z <= 17.5f && p.y >= -6.5f && p.y <= 6.5f)
+            // 4. West Path Outer Room shed interior, Bomb Shelter (Y=-7.76), Tomb & drained Oasis spiral stairwell
+            if (p.x >= -41.5f && p.x <= -28.5f && p.z >= 4.5f && p.z <= 17.5f && p.y <= 6.5f)
             {
 #if INCLUDE_WIP_B2
                 if (p.y >= -3.0f && Rooms.TheOublietteLogic.IsOuterRoomOublietteActive)
@@ -439,7 +564,8 @@ namespace BluePrinceExpansion
 
         private void CaptureBaselineIfNeeded()
         {
-            if (_baselineCaptured) return;
+            if (_baselineCaptured || World.ReddingtonZoneController.IsInReddington || Orindia.B2WorldIsolator.IsIsolated)
+                return;
 
             _baseFog = RenderSettings.fog;
             _baseFogColor = RenderSettings.fogColor;
@@ -760,7 +886,7 @@ namespace BluePrinceExpansion
         {
             if (_weatherAudioGo == null) return;
 
-            bool silent = p.y < -4.2f || World.ReddingtonZoneController.IsInReddington || Orindia.B2WorldIsolator.IsIsolated;
+            bool silent = World.ReddingtonZoneController.IsInReddington || IsUndergroundPosition(p);
             bool muffledIndoors = !silent && indoorsForAudio && !inOpenSkyRoom;
 
             float mult = silent ? 0f : (muffledIndoors ? 0.22f : 1.0f);
@@ -1119,16 +1245,20 @@ namespace BluePrinceExpansion
             if (_lightningSurgeEnd > 0f && now >= _lightningSurgeEnd)
             {
                 _lightningSurgeEnd = 0f;
-                // Restore storm sun dimming
-                for (int i = 0; i < _outdoorLights.Count; i++)
+                ActiveLightningSurge01 = 0f;
+                // Restore storm sun dimming on Mount Holly Estate (Reddington reads ActiveLightningSurge01 directly)
+                if (!World.ReddingtonZoneController.IsInReddington)
                 {
-                    var l = _outdoorLights[i];
-                    if (l == null) continue;
-                    l.color = Color.Lerp(_baseLightColors[i], _activeProfile.SunColor, _activeProfile.SunLerp);
-                    l.intensity = _baseLightIntensities[i] * _activeProfile.SunIntensityScale;
+                    for (int i = 0; i < _outdoorLights.Count; i++)
+                    {
+                        var l = _outdoorLights[i];
+                        if (l == null) continue;
+                        l.color = Color.Lerp(_baseLightColors[i], _activeProfile.SunColor, _activeProfile.SunLerp);
+                        l.intensity = _baseLightIntensities[i] * _activeProfile.SunIntensityScale;
+                    }
+                    if (_weatherSkyboxMat != null && _weatherSkyboxMat.HasProperty("_Exposure"))
+                        _weatherSkyboxMat.SetFloat("_Exposure", _activeProfile.SkyExposure);
                 }
-                if (_weatherSkyboxMat != null && _weatherSkyboxMat.HasProperty("_Exposure"))
-                    _weatherSkyboxMat.SetFloat("_Exposure", _activeProfile.SkyExposure);
             }
 
             // Delayed thunder roll 0.6–1.8s after sky lightning flash
@@ -1136,34 +1266,39 @@ namespace BluePrinceExpansion
             {
                 _pendingThunderTime = 0f;
                 var pTf = ExpansionSceneCache.GetPlayerTransform();
-                bool undergroundNow = pTf != null && pTf.position.y < -4.2f;
-                if (!World.ReddingtonZoneController.IsInReddington && !Orindia.B2WorldIsolator.IsIsolated && !undergroundNow)
+                bool undergroundNow = !World.ReddingtonZoneController.IsInReddington && pTf != null && IsUndergroundPosition(pTf.position);
+                if (!Orindia.B2WorldIsolator.IsIsolated && !undergroundNow)
                     PlayYellowStormThunder(_pendingThunderDelay, _isIndoorsForAudio || _pendingThunderIndoors);
             }
 
             if (now < _nextLightningTime) return;
             _nextLightningTime = now + UnityEngine.Random.Range(5.5f, 11.5f);
 
-            // Never flash or fire estate lightning while inside Reddington or underground/isolated B2 Castle
-            if (World.ReddingtonZoneController.IsInReddington || Orindia.B2WorldIsolator.IsIsolated)
+            // Never flash or fire lightning while underground / isolated in B2 Castle
+            if (Orindia.B2WorldIsolator.IsIsolated)
                 return;
 
+            bool inReddington = World.ReddingtonZoneController.IsInReddington;
             var player = ExpansionSceneCache.GetPlayerTransform();
-            bool underground = player != null && player.position.y < -4.2f;
+            bool underground = !inReddington && player != null && IsUndergroundPosition(player.position);
             if (underground) return;
 
             bool indoorsNow = _isIndoorsForAudio;
 
             // 1. Directional sun & skybox exposure flash
-            for (int i = 0; i < _outdoorLights.Count; i++)
+            ActiveLightningSurge01 = 1f;
+            if (!inReddington)
             {
-                var l = _outdoorLights[i];
-                if (l == null) continue;
-                l.color = new Color(1.0f, 0.97f, 0.82f, 1f);
-                l.intensity = Mathf.Max(1.35f, _baseLightIntensities[i] * 3.2f);
+                for (int i = 0; i < _outdoorLights.Count; i++)
+                {
+                    var l = _outdoorLights[i];
+                    if (l == null) continue;
+                    l.color = new Color(1.0f, 0.97f, 0.82f, 1f);
+                    l.intensity = Mathf.Max(1.35f, _baseLightIntensities[i] * 3.2f);
+                }
+                if (_weatherSkyboxMat != null && _weatherSkyboxMat.HasProperty("_Exposure"))
+                    _weatherSkyboxMat.SetFloat("_Exposure", 1.85f);
             }
-            if (_weatherSkyboxMat != null && _weatherSkyboxMat.HasProperty("_Exposure"))
-                _weatherSkyboxMat.SetFloat("_Exposure", 1.85f);
 
             _lightningSurgeEnd = now + 0.24f;
             _lightningFlickerEnd = now + 0.28f;
@@ -1177,7 +1312,7 @@ namespace BluePrinceExpansion
             else if (_isInPorchViewRoom)
                 NativeBlueprintUi.TriggerScreenFlash(new Color(1.0f, 0.96f, 0.78f, 0.06f), 0.20f);
 
-            // 3. Visible jagged 3D lightning bolt across the sky ahead of / around the manor
+            // 3. Visible jagged 3D lightning bolt across the sky ahead of / around the player
             SpawnSkyLightningBolt(player != null ? player.position : new Vector3(35f, 0f, 12f));
         }
 
@@ -1229,7 +1364,7 @@ namespace BluePrinceExpansion
             EnsureParticleAssets();
 
             // Place bolt in front of the player's camera direction (or North/South horizon) 55-95m away
-            var cam = Camera.main;
+            var cam = ExpansionSceneCache.GetFirstPersonCamera() ?? ExpansionSceneCache.GetPlayerCamera();
             Vector3 fwd = cam != null ? cam.transform.forward : Vector3.forward;
             fwd.y = 0f;
             if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward;
@@ -1238,7 +1373,7 @@ namespace BluePrinceExpansion
 
             float dist = UnityEngine.Random.Range(52f, 92f);
             float side = UnityEngine.Random.Range(-38f, 38f);
-            Vector3 baseGround = new Vector3(playerPos.x, 0f, playerPos.z) + fwd * dist + right * side;
+            Vector3 baseGround = new Vector3(playerPos.x, playerPos.y, playerPos.z) + fwd * dist + right * side;
 
             var go = new GameObject("CotR_LightningBolt");
             var lr = go.AddComponent<LineRenderer>();
@@ -1252,8 +1387,8 @@ namespace BluePrinceExpansion
             lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             lr.receiveShadows = false;
 
-            float topY = 92f;
-            float botY = 6f;
+            float topY = playerPos.y + 92f;
+            float botY = playerPos.y + 6f;
             Vector3 cur = new Vector3(baseGround.x, topY, baseGround.z);
             for (int i = 0; i < 10; i++)
             {
