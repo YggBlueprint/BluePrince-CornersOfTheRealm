@@ -1724,11 +1724,67 @@ namespace BluePrinceExpansion.Orindia
                 return;
             }
 
-            var clone = Object.Instantiate(srcCab.gameObject);
+            // CRITICAL: During the vanilla Cliff Elevator ride, LEVER FSM State 2 reparents `/__SYSTEM/FPS Home`
+            // directly under the inner Cliff Elevator cab. Temporarily detach FPS Home (or the player transform)
+            // back to active `/__SYSTEM` around `Object.Instantiate` so we NEVER clone the live player, its 7 cameras,
+            // 5 controllers, or all despawned Keys/Gems parked under `FirstPersonCharacter`!
+            Transform detachedRider = null;
+            Transform detachedRiderParent = null;
+            int detachedRiderSiblingIdx = 0;
+
+            var playerGo = FindPlayer();
+            if (playerGo != null)
+            {
+                Transform fpsHome = playerGo.transform.parent;
+                Transform candidate = (fpsHome != null && fpsHome != srcCab && fpsHome.IsChildOf(srcCab))
+                    ? fpsHome
+                    : (playerGo.transform != srcCab && playerGo.transform.IsChildOf(srcCab) ? playerGo.transform : null);
+
+                if (candidate != null)
+                {
+                    detachedRider = candidate;
+                    detachedRiderParent = candidate.parent;
+                    detachedRiderSiblingIdx = candidate.GetSiblingIndex();
+                    var sysGo = GameBridge.FindSceneObject("__SYSTEM");
+                    candidate.SetParent(sysGo != null ? sysGo.transform : null, worldPositionStays: true);
+                    ExpansionCore.DebugInfo(
+                        $"[OrindianCastleGrid] Temporarily detached '{candidate.name}' from '{detachedRiderParent.name}' while cloning Cliff Elevator cab.");
+                }
+            }
+
+            GameObject clone;
+            try
+            {
+                // Instantiate directly under inactive _approachRoot so cloned LEVER PlayMakerFSM / AudioSource
+                // NEVER fires Awake()/OnEnable()/OnDisable() before we strip them!
+                clone = Object.Instantiate(srcCab.gameObject, _approachRoot.transform, false);
+            }
+            finally
+            {
+                if (detachedRider != null && detachedRiderParent != null)
+                {
+                    detachedRider.SetParent(detachedRiderParent, worldPositionStays: true);
+                    detachedRider.SetSiblingIndex(detachedRiderSiblingIdx);
+                }
+            }
+
             clone.name = "CotR_ClonedCliffElevatorCab";
-            clone.transform.SetParent(_approachRoot.transform, false);
             clone.transform.rotation = Quaternion.identity;
             clone.transform.localScale = srcCab.lossyScale;
+
+            // Defense-in-depth: strip any unexpected non-cab rider (FPS Home, Camera, FirstPersonController,
+            // AudioListener) BEFORE recursively activating cab children so hidden cameras or picked-up Keys/Gems
+            // can never be woken inside B2.
+            for (int i = clone.transform.childCount - 1; i >= 0; i--)
+            {
+                Transform ch = clone.transform.GetChild(i);
+                if (ch == null || !IsNonCabRiderSubtree(ch)) continue;
+                ExpansionCore.Log.Warning(
+                    $"[OrindianCastleGrid] Stripped unexpected non-cab child '{ch.name}' from cloned Cliff Elevator cab.");
+                ch.SetParent(null, false);
+                ch.gameObject.SetActive(false);
+                Object.Destroy(ch.gameObject);
+            }
 
             // Ensure cab & children are active-self inside inactive _castleRoot
             clone.SetActive(true);
@@ -1866,6 +1922,18 @@ namespace BluePrinceExpansion.Orindia
             ExpansionCore.DebugInfo($"[OrindianCastleGrid] Cloned real Art-Deco Cliff Elevator cab at {targetFloorPos} (boundsAligned={hasBounds}).");
         }
 
+        private static bool IsNonCabRiderSubtree(Transform t)
+        {
+            if (t == null) return false;
+            string n = t.name ?? "";
+            if (string.Equals(n, "FPS Home", StringComparison.OrdinalIgnoreCase) ||
+                n.IndexOf("FPSController", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            return t.GetComponentInChildren<FirstPersonController>(true) != null ||
+                   t.GetComponentInChildren<Camera>(true) != null ||
+                   t.GetComponentInChildren<AudioListener>(true) != null;
+        }
+
         private void ResetClonedElevatorToOpenRest()
         {
             if (_clonedElevatorCab != null)
@@ -1886,9 +1954,8 @@ namespace BluePrinceExpansion.Orindia
                 return;
             }
 
-            var clone = Object.Instantiate(srcCastle.gameObject);
+            var clone = Object.Instantiate(srcCastle.gameObject, _approachRoot.transform, false);
             clone.name = "CotR_ClonedUnderpassCastleRuins";
-            clone.transform.SetParent(_approachRoot.transform, false);
             clone.transform.position = CavernTrailStart + new Vector3(0f, 0f, CavernTrailLength);
             // Match Dogubomb's iconic `The Underpass` viewing angle (+102 deg Y) at monumental 1.38x scale
             clone.transform.rotation = Quaternion.Euler(0f, 102f, 0f);

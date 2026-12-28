@@ -1269,10 +1269,10 @@ namespace BluePrinceExpansion
                 return;
             }
 
-            if (_cachedMainCam == null || !_cachedMainCam.isActiveAndEnabled)
-                _cachedMainCam = Camera.main;
+            if (_cachedMainCam == null)
+                _cachedMainCam = ExpansionSceneCache.GetFirstPersonCamera();
             var cam = _cachedMainCam;
-            if (cam == null) return;
+            if (cam == null || !cam.isActiveAndEnabled) return;
 
             Vector3 toCam = cam.transform.position - _verraGlintGo.transform.position;
             if (toCam.sqrMagnitude > 1444f) // > 38m away: skip billboard/pulse math

@@ -293,17 +293,22 @@ namespace BluePrinceExpansion.DebugTools
             }
             cy += 72f;
 
-            // 3. Force-enable all 4 Black Flames
+            // 3. Set / Reset all 4 Black Flames
             int flameCount = CountBlackFlames();
             GUI.Label(new Rect(cx, cy, cw, 20f), $"3. Orindian Black Flames ({flameCount}/4)", _sectionStyle);
             cy += 22f;
-            string flameLabel = flameCount >= 4
-                ? "All 4 Black Flames Active (Re-Sync Exterior Tint)"
-                : "Force-Enable All 4 Black Flames & Unlock B2 Castle";
-            if (GUI.Button(new Rect(cx, cy, cw, 30f), flameLabel, flameCount >= 4 ? _btnActiveStyle : _btnStyle))
+            string setFlamesLabel = flameCount >= 4
+                ? "Set All 4 (Re-Sync Tint)"
+                : "Set All 4 Black Flames";
+            if (GUI.Button(new Rect(cx, cy, halfW, 30f), setFlamesLabel, flameCount >= 4 ? _btnActiveStyle : _btnStyle))
             {
                 BlackFlamesController.DebugForceEnableAllBlackFlames();
                 _statusNote = "All 4 Black Flames enabled & Orindian Castle unlocked.";
+            }
+            if (GUI.Button(new Rect(cx + halfW + colGap, cy, halfW, 30f), "Reset All 4 Black Flames", _btnStyle))
+            {
+                BlackFlamesController.DebugResetAllBlackFlames();
+                _statusNote = "All 4 Black Flames reset (0/4) & braziers cleared for re-testing.";
             }
             cy += 40f;
 

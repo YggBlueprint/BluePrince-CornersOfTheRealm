@@ -154,6 +154,7 @@ namespace BluePrinceExpansion
         private PlayMakerFSM _blessingSplashFsm;
         private GameObject _blessingMenuGo;
         private GameObject _blessingPopupGo;
+        private PlayMakerFSM _blessingSetFsm;
         private Transform _shrineCam1Tf;
         private Transform _shrineCam2Tf;
         private Transform _shrineResetCam1Tf;
@@ -213,8 +214,9 @@ namespace BluePrinceExpansion
         internal static void RefreshAfterQuickLoad()
         {
             if (_instance == null) return;
-            _instance._hewamPersistenceSynced = true;
-            _instance.SyncPersistedHewamBlessingOnDawn();
+            _instance._hewamPersistenceSynced = _instance.SyncPersistedHewamBlessingOnDawn(skipBlessingSetWait: true);
+            if (!_instance._hewamPersistenceSynced)
+                _instance._hewamSyncAfterTime = Time.unscaledTime + 0.35f;
             if (SigilManager.IsEquipped(RealmId.Verra))
             {
                 var pool = ExpansionSceneCache.GetRoomSpawnPools();
@@ -344,7 +346,7 @@ namespace BluePrinceExpansion
             _blessingOfTheHewamToday = false;
             _majorLuckBonusToday = 0;
             _hewamPersistenceSynced = false;
-            _hewamSyncAfterTime = Time.unscaledTime + 1.65f;
+            _hewamSyncAfterTime = Time.unscaledTime + 2.45f;
             _uiOverlayCamGo = null;
             _shrineMenuGo = null;
             _shrineMenuFsm = null;
@@ -356,6 +358,7 @@ namespace BluePrinceExpansion
             _blessingSplashFsm = null;
             _blessingMenuGo = null;
             _blessingPopupGo = null;
+            _blessingSetFsm = null;
             _shrineCam1Tf = null;
             _shrineCam2Tf = null;
             _shrineResetCam1Tf = null;
@@ -533,8 +536,10 @@ namespace BluePrinceExpansion
 
                 if (!_hewamPersistenceSynced && Time.unscaledTime >= _hewamSyncAfterTime)
                 {
-                    _hewamPersistenceSynced = true;
-                    SyncPersistedHewamBlessingOnDawn();
+                    if (SyncPersistedHewamBlessingOnDawn())
+                        _hewamPersistenceSynced = true;
+                    else
+                        _hewamSyncAfterTime = Time.unscaledTime + 0.45f;
                 }
 
                 bool verraEquipped = SigilManager.IsEquipped(RealmId.Verra);
@@ -1291,9 +1296,9 @@ namespace BluePrinceExpansion
 
         private Camera GetMainCamera()
         {
-            if (_cachedMainCam == null || !_cachedMainCam.isActiveAndEnabled)
-                _cachedMainCam = Camera.main;
-            return _cachedMainCam;
+            if (_cachedMainCam == null)
+                _cachedMainCam = ExpansionSceneCache.GetFirstPersonCamera();
+            return (_cachedMainCam != null && _cachedMainCam.isActiveAndEnabled) ? _cachedMainCam : null;
         }
 
         private IntPtr _cachedBlessingFsmPtr;
@@ -1312,28 +1317,53 @@ namespace BluePrinceExpansion
             return _cachedBlessingVar != null && !string.IsNullOrWhiteSpace(_cachedBlessingVar.Value);
         }
 
-        private void SyncPersistedHewamBlessingOnDawn()
+        private bool SyncPersistedHewamBlessingOnDawn(bool skipBlessingSetWait = false)
         {
             try
             {
-                var pers = ExpansionSceneCache.GetPersistentFsm();
-                if (pers == null || pers.FsmVariables == null) return;
-                var blessingVar = pers.FsmVariables.FindFsmString("Blessing");
-                if (blessingVar == null) return;
-
-                if (string.Equals(blessingVar.Value, HewamBlessingId, StringComparison.OrdinalIgnoreCase))
+                // Vanilla `/DAY/BLESSING SET` waits 2.0s in State 1 before decrementing `Blessing Days`
+                // and clearing expired blessings. Wait until it advances past State 1 so we read the
+                // post-decrement day count and never resurrect an expired Hewam blessing!
+                if (!skipBlessingSetWait)
                 {
-                    _blessingOfTheHewamToday = true;
-                    EnsureHewamBlessingUiEntries();
-                    RefreshNativeBlessingMenuActive(true);
-                    var daysVar = pers.FsmVariables.FindFsmInt("Blessing Days");
-                    int daysVal = daysVar != null ? daysVar.Value : 0;
-                    ExpansionCore.DebugInfo($"[VerraSacredChapel] Restored persisted Blessing of the Hewam on dawn (Blessing Days={daysVal}, displayed={daysVal + 1}).");
+                    if (_blessingSetFsm == null)
+                    {
+                        var bsGo = GameBridge.FindSceneObject("BLESSING SET");
+                        if (bsGo != null) _blessingSetFsm = bsGo.GetComponent<PlayMakerFSM>();
+                    }
+                    if (_blessingSetFsm != null &&
+                        string.Equals(_blessingSetFsm.ActiveStateName, "State 1", StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
                 }
+
+                var pers = ExpansionSceneCache.GetPersistentFsm();
+                if (pers == null || pers.FsmVariables == null) return false;
+                var blessingVar = pers.FsmVariables.FindFsmString("Blessing");
+                if (blessingVar == null) return true;
+
+                if (!string.Equals(blessingVar.Value, HewamBlessingId, StringComparison.OrdinalIgnoreCase))
+                {
+                    _blessingOfTheHewamToday = false;
+                    return true;
+                }
+
+                _blessingOfTheHewamToday = true;
+                EnsureHewamBlessingUiEntries();
+                if (!_hewamUiCloned || _blessingMenuGo == null)
+                    return false;
+
+                RefreshNativeBlessingMenuActive(true);
+                var daysVar = pers.FsmVariables.FindFsmInt("Blessing Days");
+                int daysVal = daysVar != null ? daysVar.Value : 0;
+                ExpansionCore.DebugInfo($"[VerraSacredChapel] Restored persisted Blessing of the Hewam on dawn (Blessing Days={daysVal}, displayed={daysVal + 1}).");
+                return true;
             }
             catch (Exception ex)
             {
                 ExpansionCore.Log.Warning($"[VerraSacredChapel] SyncPersistedHewamBlessingOnDawn error: {ex.Message}");
+                return false;
             }
         }
 
@@ -1375,9 +1405,38 @@ namespace BluePrinceExpansion
 
         private bool EnsureUiOverlayRoot()
         {
-            if (_uiOverlayCamGo != null) return true;
-            _uiOverlayCamGo = GameBridge.FindSceneObject("UI OVERLAY CAM");
-            return _uiOverlayCamGo != null;
+            if (_uiOverlayCamGo != null && _uiOverlayCamGo.transform.Find("MENU/Blue Print /BLESSING MENU") != null)
+                return true;
+
+            _uiOverlayCamGo = null;
+
+            // Prefer Mount Holly Estate's Blueprint root ancestor so we never bind level1's 2-child UI OVERLAY CAM.
+            var bpGo = NativeBlueprintUi.BlueprintMenuGo;
+            if (bpGo != null && bpGo.transform.parent != null && bpGo.transform.parent.parent != null)
+            {
+                var candidate = bpGo.transform.parent.parent.gameObject;
+                if (candidate.transform.Find("MENU/Blue Print /BLESSING MENU") != null)
+                {
+                    _uiOverlayCamGo = candidate;
+                    return true;
+                }
+            }
+
+            var uiCam = NativeBlueprintUi.UiCamera;
+            if (uiCam != null && uiCam.transform.Find("MENU/Blue Print /BLESSING MENU") != null)
+            {
+                _uiOverlayCamGo = uiCam.gameObject;
+                return true;
+            }
+
+            var direct = GameBridge.FindSceneObject("UI OVERLAY CAM");
+            if (direct != null && direct.transform.Find("MENU/Blue Print /BLESSING MENU") != null)
+            {
+                _uiOverlayCamGo = direct;
+                return true;
+            }
+
+            return false;
         }
 
         private void EnsureHewamBlessingUiEntries()

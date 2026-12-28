@@ -484,8 +484,8 @@ namespace BluePrinceExpansion.World
                     return;
                 }
 
-                if (_cachedMainCam == null) _cachedMainCam = Camera.main;
-                if (_cachedMainCam == null) return;
+                if (_cachedMainCam == null) _cachedMainCam = ExpansionSceneCache.GetFirstPersonCamera();
+                if (_cachedMainCam == null || !_cachedMainCam.isActiveAndEnabled) return;
 
                 // 4. Hover & click checks inside Furnace
                 // Priority A: Pick up cooled bright-blue Crest of Mount Holly from open drawer
@@ -1980,7 +1980,7 @@ namespace BluePrinceExpansion.World
 
         private void FreezePlayerForSequence(bool hideHud)
         {
-            if (_cachedMainCam == null) _cachedMainCam = Camera.main;
+            if (_cachedMainCam == null) _cachedMainCam = ExpansionSceneCache.GetFirstPersonCamera();
             _camTf = _cachedMainCam != null ? _cachedMainCam.transform : null;
 
             var player = ExpansionSceneCache.GetPlayerObject() ?? GameBridge.FindSceneObject("FPSController - Prince");
@@ -2046,7 +2046,7 @@ namespace BluePrinceExpansion.World
             }
             if (_camTf == null)
             {
-                var cam = Camera.main;
+                var cam = ExpansionSceneCache.GetFirstPersonCamera();
                 if (cam != null) _camTf = cam.transform;
             }
 

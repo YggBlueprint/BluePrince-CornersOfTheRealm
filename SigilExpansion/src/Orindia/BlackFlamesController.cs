@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using BluePrinceFramework.Interaction;
+using BluePrinceFramework.UI;
 using BluePrinceRooms;
 using HarmonyLib;
 using Il2Cpp;
@@ -79,7 +81,6 @@ namespace BluePrinceExpansion.Orindia
         private const string OrindianRuinsActualRelPath = "EAST SECTOR/_COURT CLIFF/ORINDIAN RUINS/ACTUAL RUINS";
 
         private const string BrazierPrefix = "CotR_OrindianBrazier_";
-        private const string HoverCursorKey = "BlackFlames.Interact";
         private const string GasFlamesRootPath = "/TERRAIN/_GAMEPLAY (terrain)/GAS FLAMES";
         private const string CliffElevatorPath = "/TERRAIN/SOUTH SECTOR/_CLIFF AREA/_CLIFF TO CULL/_GAMEPLAY/to bake POST elevator/Cliff Elevator";
         private const string CliffFakeSwapPath = "/TERRAIN/SOUTH SECTOR/_CLIFF AREA/_CLIFF TO CULL/_GAMEPLAY/to bake POST elevator/Cliff CLIFF (fake swap)";
@@ -100,8 +101,8 @@ namespace BluePrinceExpansion.Orindia
         private bool _unlockReconciledForDay;
         private readonly GameObject[] _spawnedBraziers = new GameObject[4];
         private readonly Transform[] _brazierFlameCores = new Transform[4];
-        private readonly int[] _brazierBodyColIds = new int[4];
-        private readonly int[] _brazierTriggerColIds = new int[4];
+        private readonly Collider[] _brazierBodyCols = new Collider[4];
+        private readonly Collider[] _brazierAimCols = new Collider[4];
         private readonly bool[] _exteriorFlameBlackened = new bool[4];
 
         private Transform _cachedCliffElevator;
@@ -264,8 +265,18 @@ namespace BluePrinceExpansion.Orindia
                 for (int i = 0; i < 4; i++)
                 {
                     if (ExpansionSaveState.Current.BlackenedFlames[i])
+                    {
                         _instance.DestroyBrazier(i);
+                    }
+                    else
+                    {
+                        _instance._exteriorFlameBlackened[i] = false;
+                        // Destroy any previously extinguished in-place pedestal so a fresh lit brazier can respawn
+                        if (_instance._spawnedBraziers[i] != null && (_instance._brazierAimCols[i] == null || !_instance._brazierAimCols[i].enabled))
+                            _instance.DestroyBrazier(i);
+                    }
                 }
+                _instance._nearbyBrazierIdx = -1;
                 _instance.EvaluateSiteProximityAndSpawns();
                 _instance.SyncExteriorBlackFlames();
             }
@@ -285,6 +296,31 @@ namespace BluePrinceExpansion.Orindia
             ExpansionSaveState.Save();
             _instance?.SyncExteriorBlackFlames();
             GameBridge.ShowMessage("[Debug] All 4 Black Flames enabled — Orindian Castle B2 unlocked.", 4.0f);
+        }
+
+        /// <summary>Debug helper: resets all 4 Orindian flames to unlit, locks Orindian Castle B2, and respawns active braziers for re-testing.</summary>
+        public static void DebugResetAllBlackFlames()
+        {
+            EnsureBlackenedFlamesArray();
+            for (int i = 0; i < 4; i++)
+            {
+                ExpansionSaveState.Current.BlackenedFlames[i] = false;
+                if (_instance != null)
+                {
+                    _instance.DestroyBrazier(i);
+                    _instance._exteriorFlameBlackened[i] = false;
+                }
+            }
+            ExpansionSaveState.Current.OrindianCastleUnlocked = false;
+            ExpansionSaveState.Save();
+            if (_instance != null)
+            {
+                _instance._nearbyBrazierIdx = -1;
+                if (_instance.IsBlackFogActiveNow())
+                    World.TravelMementoDisplay.PreloadSculptedPropAsync(BrazierResource, 0.0045f);
+                _instance.EvaluateSiteProximityAndSpawns();
+            }
+            GameBridge.ShowMessage("[Debug] All 4 Black Flames reset (0/4) — braziers ready to re-test.", 4.0f);
         }
 #endif
 
@@ -321,7 +357,6 @@ namespace BluePrinceExpansion.Orindia
                 ResetElevatorRideTracking();
                 _elevRetriggerBlockedUntil = 0f;
                 AbortElevatorCinematic();
-                NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
 
                 for (int i = 0; i < 4; i++)
                 {
@@ -358,7 +393,6 @@ namespace BluePrinceExpansion.Orindia
                 if (GridManager.Instance == null)
                 {
                     AbortElevatorCinematic();
-                    NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
                     return;
                 }
 
@@ -399,28 +433,6 @@ namespace BluePrinceExpansion.Orindia
                 // Monitor the REAL vanilla Cliff Elevator ride: let the player ride it normally,
                 // and trigger the sudden screeching drop as it reaches & pauses at the Chess level!
                 MonitorVanillaCliffElevatorRide();
-
-                if (NativeBlueprintUi.HasActiveModal || SigilUiController.IsBlueprintMenuOpen())
-                {
-                    NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
-                    return;
-                }
-
-                // Evaluate world hover cursor ONLY for unlit Orindian Braziers (never hijack the real Cliff Elevator!)
-                int aimedBrazier = IsBlackFogActiveNow() ? CheckBrazierCrosshairHit() : -1;
-                if (aimedBrazier >= 0 && ExpansionSaveState.Current.BlackenedFlames[aimedBrazier])
-                    aimedBrazier = -1;
-
-                // Show native 3-HAND hover cursor strictly when crosshair actually hits an unlit brazier
-                NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, aimedBrazier >= 0);
-
-                // Left-click, [E]/[B], or controller Interact strictly while aiming at an unlit brazier
-                if (aimedBrazier >= 0 && (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.B) || BluePrinceFramework.Interaction.ExpansionInputService.IsWorldInteractDown()))
-                {
-                    SnuffAndBlackenBrazier(aimedBrazier);
-                    NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
-                    return;
-                }
 
 #if DEBUG
                 // Optional silent [V] shortcut when already down inside the Chess Chamber
@@ -507,10 +519,7 @@ namespace BluePrinceExpansion.Orindia
             for (int i = 0; i < 4; i++)
             {
                 if (_spawnedBraziers[i] == null)
-                {
-                    _brazierBodyColIds[i] = 0;
-                    _brazierTriggerColIds[i] = 0;
-                }
+                    UnregisterBrazierInteraction(i);
             }
 
             // 1. Drafted Manor / Outer Room sites: Treasure Trove [2] & Throne Room / Throne of the Blue Prince [3]
@@ -679,8 +688,43 @@ namespace BluePrinceExpansion.Orindia
             aimCol.radius = 0.68f;
             aimCol.isTrigger = true;
 
-            _brazierBodyColIds[idx] = bodyCol.GetInstanceID();
-            _brazierTriggerColIds[idx] = aimCol.GetInstanceID();
+            _brazierBodyCols[idx] = bodyCol;
+            _brazierAimCols[idx] = aimCol;
+
+            // Register BOTH aim sphere and pedestal collider with WorldInteractionService for shared
+            // RaycastNonAlloc trigger-piercing, modal/document gating, and Mouse+KB + Controller WorldHoverMagnet parity.
+            // Intentionally allow interacting with any already-spawned un-blackened brazier even if weather
+            // is later changed away from Black Fog via Reddington Snowglobe.
+            int capturedIdx = idx;
+            Func<bool> canInteract = () =>
+                !ExpansionSaveState.Current.BlackenedFlames[capturedIdx] &&
+                _spawnedBraziers[capturedIdx] != null &&
+                _spawnedBraziers[capturedIdx].activeInHierarchy;
+            Action onClick = () => SnuffAndBlackenBrazier(capturedIdx);
+
+            WorldInteractionService.Instance.Register(new DelegateWorldInteractable(
+                targetCollider: aimCol,
+                maxDistance: 4.8f,
+                onClick: onClick,
+                canInteract: canInteract,
+                hoverCursorIndex: CursorArbitrator.CursorWorldHand,
+                allowKeyE: true,
+                priority: 3,
+                occlusionTolerance: 0.14f,
+                ignoreEnclosingSolid: true,
+                ignoredColliders: new Collider[] { bodyCol }));
+
+            WorldInteractionService.Instance.Register(new DelegateWorldInteractable(
+                targetCollider: bodyCol,
+                maxDistance: 4.8f,
+                onClick: onClick,
+                canInteract: canInteract,
+                hoverCursorIndex: CursorArbitrator.CursorWorldHand,
+                allowKeyE: true,
+                priority: 2,
+                occlusionTolerance: 0.14f,
+                ignoreEnclosingSolid: true,
+                ignoredColliders: new Collider[] { aimCol }));
 
             // Clone live vanilla Blue Prince Calm Fire ParticleSystem into the carved obsidian bowl
             // (strip PlayMakerFSMs & colliders, then tint obsidian-violet!)
@@ -774,40 +818,19 @@ namespace BluePrinceExpansion.Orindia
             }
         }
 
-        private int CheckBrazierCrosshairHit()
+        private void UnregisterBrazierInteraction(int idx)
         {
-            var cam = ExpansionSceneCache.GetPlayerCamera();
-            if (cam == null) return -1;
-
-            // O(1) distance gate: skip raycast entirely unless an active un-blackened brazier is within 5.5m
-            Vector3 camPos = cam.transform.position;
-            bool anyNear = false;
-            for (int i = 0; i < 4; i++)
+            if (idx < 0 || idx >= 4) return;
+            if (_brazierAimCols[idx] != null)
             {
-                if (ExpansionSaveState.Current.BlackenedFlames[i]) continue;
-                var go = _spawnedBraziers[i];
-                if (go == null || !go.activeInHierarchy) continue;
-                if ((camPos - go.transform.position).sqrMagnitude <= 30.25f)
-                {
-                    anyNear = true;
-                    break;
-                }
+                WorldInteractionService.Instance.Unregister(_brazierAimCols[idx]);
+                _brazierAimCols[idx] = null;
             }
-            if (!anyNear) return -1;
-
-            if (!Physics.Raycast(cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f)), out var hit, 4.8f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide))
-                return -1;
-
-            var hitCol = hit.collider;
-            if (hitCol == null) return -1;
-            int colId = hitCol.GetInstanceID();
-            for (int i = 0; i < 4; i++)
+            if (_brazierBodyCols[idx] != null)
             {
-                if (_spawnedBraziers[i] == null) continue;
-                if (colId == _brazierBodyColIds[i] || colId == _brazierTriggerColIds[i])
-                    return i;
+                WorldInteractionService.Instance.Unregister(_brazierBodyCols[idx]);
+                _brazierBodyCols[idx] = null;
             }
-            return -1;
         }
 
         private void SnuffAndBlackenBrazier(int idx)
@@ -870,23 +893,22 @@ namespace BluePrinceExpansion.Orindia
                 audioTf.gameObject.SetActive(false);
             }
 
-            // Disable aiming trigger sphere while leaving the solid carved stone pedestal in place
+            // Disable aiming trigger sphere and unregister interactions while leaving the solid carved stone pedestal in place
             var aimSphere = root.GetComponent<SphereCollider>();
             if (aimSphere != null) aimSphere.enabled = false;
-            _brazierTriggerColIds[idx] = 0;
+            UnregisterBrazierInteraction(idx);
             _brazierFlameCores[idx] = null;
         }
 
         private void DestroyBrazier(int idx)
         {
+            UnregisterBrazierInteraction(idx);
             if (_spawnedBraziers[idx] != null)
             {
                 Object.Destroy(_spawnedBraziers[idx]);
                 _spawnedBraziers[idx] = null;
             }
             _brazierFlameCores[idx] = null;
-            _brazierBodyColIds[idx] = 0;
-            _brazierTriggerColIds[idx] = 0;
         }
 
         // --------------------------------------------------------------------
@@ -1273,6 +1295,11 @@ namespace BluePrinceExpansion.Orindia
                 OrindianCastleGrid.EnterOrindianCastle(new Vector3(35.0f, 1.15f, 12.2f));
                 return;
             }
+
+            // Reparent FPS Home back to /__SYSTEM BEFORE kicking off any fallback B2 preload or moving
+            // _cachedCliffElevator so FPS Home is never cloned into B2, never double-moved, and never disabled
+            // when _CLIFF TO CULL turns off during B2 isolation.
+            B2WorldIsolator.RestoreFpsHomeParent();
 
             // Kick off (or continue) off-thread B2 preload during the drop (zero hitch even for [V] shortcut!)
             OrindianCastleGrid.BeginStagedPreload(_cachedInnerElev ?? _cachedCliffElevator);
@@ -2026,6 +2053,7 @@ namespace BluePrinceExpansion.Orindia
         {
             NativeBlueprintUi.SetScreenCurtain(0f);
             RestoreVanillaCliffElevator();
+            B2WorldIsolator.RestoreCliffElevatorDisabledMenus();
             RestoreFpcGravity();
             RestoreSafetyNetColliders();
             RestoreCameraClearIfAborted();

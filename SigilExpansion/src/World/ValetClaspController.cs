@@ -292,10 +292,10 @@ namespace BluePrinceExpansion.World
                 return;
             }
 
-            if (_cachedMainCam == null || !_cachedMainCam.isActiveAndEnabled)
-                _cachedMainCam = Camera.main;
+            if (_cachedMainCam == null)
+                _cachedMainCam = ExpansionSceneCache.GetFirstPersonCamera();
             var cam = _cachedMainCam;
-            if (cam == null)
+            if (cam == null || !cam.isActiveAndEnabled)
             {
                 NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
                 return;

@@ -291,9 +291,16 @@ namespace BluePrinceExpansion.World
                 }
 
                 // 4. World center-aim hover & click interaction (zero IMGUI, native hand cursor)
-                if (MementoFoundShowcase.IsActive || NativeBlueprintUi.HasActiveModal || NativeBlueprintUi.IsBlueprintMenuVisibleOnScreen() || NativeDocumentHelper.IsDocumentOpen())
+                if (MementoFoundShowcase.IsActive || NativeBlueprintUi.HasActiveModal || NativeBlueprintUi.IsBlueprintMenuVisibleOnScreen() || NativeDocumentHelper.IsDocumentOpen() ||
+                    (Cursor.lockState == CursorLockMode.None && Cursor.visible) ||
+                    BluePrinceFramework.UI.ControllerFocusBlocker.IsBlocked ||
+                    BluePrinceFramework.UI.ControllerFocusBlocker.IsVanillaSelectorActive())
                 {
+                    _stickyTargetTf = null;
+                    _stickyTargetCol = null;
+                    _stickyHitName = null;
                     NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
+                    BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
                     return;
                 }
 
@@ -1066,12 +1073,16 @@ namespace BluePrinceExpansion.World
                 return;
             }
 
-            if (_cachedMainCam == null || !_cachedMainCam.isActiveAndEnabled)
-                _cachedMainCam = Camera.main;
+            if (_cachedMainCam == null)
+                _cachedMainCam = ExpansionSceneCache.GetFirstPersonCamera();
             var cam = _cachedMainCam;
-            if (cam == null)
+            if (cam == null || !cam.isActiveAndEnabled)
             {
+                _stickyTargetTf = null;
+                _stickyTargetCol = null;
+                _stickyHitName = null;
                 NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
                 return;
             }
 
@@ -1079,10 +1090,11 @@ namespace BluePrinceExpansion.World
             if (!IsNearAnyMementoTarget(camPos))
             {
                 NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
+                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
                 return;
             }
 
-            // Use RaycastAll so invisible Entrance Hall / Sanctum room triggers (`Starting Trigger`,
+            // Use RaycastNonAlloc so invisible Entrance Hall / Sanctum room triggers (`Starting Trigger`,
             // `Audio External Collider`, `Audio Reverb Zone`, `Trophy Check`) NEVER block aiming at Mementos!
             Ray ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
             if (_clickableLayer == -2)
@@ -1091,8 +1103,8 @@ namespace BluePrinceExpansion.World
             Transform target = null;
             Collider targetCol = null;
             string hitName = null;
+            Vector3 bestHitPoint = Vector3.zero;
             float bestMementoDist = float.MaxValue;
-            float closestSolidDist = float.MaxValue;
             float closestOtherClickableDist = float.MaxValue;
 
             if (_hitBuffer == null)
@@ -1107,7 +1119,6 @@ namespace BluePrinceExpansion.World
                     if (target != null || !BluePrinceFramework.Interaction.ExpansionInputService.IsControllerActive())
                         break;
                     hitCount = Physics.SphereCastNonAlloc(ray, 0.24f, _hitBuffer, 4.2f, ~0, QueryTriggerInteraction.Collide);
-                    closestSolidDist = float.MaxValue;
                     closestOtherClickableDist = float.MaxValue;
                     usedSpherePass = true;
                 }
@@ -1142,6 +1153,7 @@ namespace BluePrinceExpansion.World
                         if (d < bestMementoDist)
                         {
                             bestMementoDist = d;
+                            bestHitPoint = _hitBuffer[i].point;
                             target = matchedTf;
                             targetCol = col;
                             hitName = matchedName;
@@ -1149,8 +1161,6 @@ namespace BluePrinceExpansion.World
                     }
                     else
                     {
-                        if (!col.isTrigger && d < closestSolidDist)
-                            closestSolidDist = d;
                         if (!usedSpherePass && _clickableLayer >= 0 && col.gameObject.layer == _clickableLayer && d < closestOtherClickableDist)
                             closestOtherClickableDist = d;
                     }
@@ -1159,6 +1169,7 @@ namespace BluePrinceExpansion.World
 
             // Controller sticky hysteresis: keep the last hovered memento/backpack locked until
             // the player looks or walks far enough away (matching vanilla ClickableRaycaster).
+            bool usedStickyFallback = false;
             if (target == null &&
                 BluePrinceFramework.Interaction.ExpansionInputService.IsControllerActive() &&
                 _stickyTargetTf != null && _stickyTargetCol != null &&
@@ -1175,9 +1186,10 @@ namespace BluePrinceExpansion.World
                     targetCol = _stickyTargetCol;
                     hitName = _stickyHitName;
                     bestMementoDist = dist;
-                    closestSolidDist = float.MaxValue;
+                    bestHitPoint = anchor;
                     closestOtherClickableDist = float.MaxValue;
                     usedSpherePass = true;
+                    usedStickyFallback = true;
                 }
             }
 
@@ -1251,14 +1263,29 @@ namespace BluePrinceExpansion.World
                     return;
                 }
             }
-            else if (closestSolidDist + 0.14f < bestMementoDist)
+            else if (!usedStickyFallback && hitCount > 0)
             {
-                // Still respect solid closed walls/doors (like sealed Sanctum walls) while allowing small table-rim grazing
-                _stickyTargetTf = null;
-                _stickyTargetCol = null;
-                NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
-                BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
-                return;
+                // Still respect solid closed walls/doors (like sealed Sanctum walls/doors) while ignoring
+                // enclosing tabletop BoxColliders such as `ALCOVE REVEAL (cull)/alcoveCOLLIDERS` (2.24m solid box
+                // wrapping the white marble display table and the Sanctum memento).
+                Vector3 targetCenter = targetCol != null ? targetCol.bounds.center : target.position;
+                for (int i = 0; i < hitCount; i++)
+                {
+                    var ocol = _hitBuffer[i].collider;
+                    if (ocol == null || ocol == targetCol || ocol.isTrigger || ocol.gameObject.layer == 2)
+                        continue;
+                    if (_hitBuffer[i].distance + 0.14f >= bestMementoDist)
+                        continue;
+                    if (ocol.TryCast<BoxCollider>() != null &&
+                        (ocol.bounds.Contains(bestHitPoint) || ocol.bounds.Contains(targetCenter)))
+                        continue;
+
+                    _stickyTargetTf = null;
+                    _stickyTargetCol = null;
+                    NativeBlueprintUi.SetWorldHoverCursor(HoverCursorKey, false);
+                    BluePrinceFramework.Interaction.WorldHoverMagnet.ClearTarget(HoverCursorKey);
+                    return;
+                }
             }
 
             _stickyTargetTf = target;

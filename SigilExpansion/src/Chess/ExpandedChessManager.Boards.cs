@@ -765,8 +765,8 @@ namespace BluePrinceExpansion.Chess
 
         private void TickEntranceChessBoardInteraction()
         {
-            if (_cachedMainCam == null) _cachedMainCam = Camera.main;
-            if (_cachedMainCam == null) return;
+            if (_cachedMainCam == null) _cachedMainCam = ExpansionSceneCache.GetFirstPersonCamera();
+            if (_cachedMainCam == null || !_cachedMainCam.isActiveAndEnabled) return;
 
             Vector3 camPos = _cachedMainCam.transform.position;
             if ((camPos - _entranceChessWorldPos).sqrMagnitude > 16.0f) // 4.0m O(1) gate

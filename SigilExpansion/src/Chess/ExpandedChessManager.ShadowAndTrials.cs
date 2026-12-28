@@ -452,8 +452,8 @@ namespace BluePrinceExpansion.Chess
             // Brief doorway grace buffer so stepping across a threshold never triggers a cheap look-back fail
             if (now - _rookEnteredAt < _rookGraceSeconds) return;
 
-            if (_cachedMainCam == null) _cachedMainCam = Camera.main;
-            if (_cachedMainCam == null) return;
+            if (_cachedMainCam == null) _cachedMainCam = ExpansionSceneCache.GetFirstPersonCamera();
+            if (_cachedMainCam == null || !_cachedMainCam.isActiveAndEnabled) return;
 
             Vector3 camPos = _cachedMainCam.transform.position;
             Vector3 camFwd3D = _cachedMainCam.transform.forward;

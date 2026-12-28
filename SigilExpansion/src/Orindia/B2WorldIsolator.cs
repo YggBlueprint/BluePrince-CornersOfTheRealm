@@ -30,6 +30,13 @@ namespace BluePrinceExpansion.Orindia
         public const float CliffElevatorTopLocalY = 53.84f;
         public const float CliffElevatorChessDoor1OpenYaw = 100.0f;
 
+        private static readonly string[] CliffElevatorDisabledMenuPaths =
+        {
+            "MENU",
+            "Escape Menu (Esc Press)",
+            "R Button (R Press)"
+        };
+
         public static bool IsIsolated => MountHollyManorZone.Instance.IsIsolated;
 
         public static void ResetForNewDay()
@@ -77,6 +84,46 @@ namespace BluePrinceExpansion.Orindia
             catch (Exception ex)
             {
                 ExpansionCore.DebugInfo($"[B2WorldIsolator] RestoreFpsHomeParent note: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Re-enables the three vanilla menu PlayMakerFSMs (<c>MENU</c>, <c>Escape Menu (Esc Press)</c>,
+        /// and <c>R Button (R Press)</c>) that Cliff Elevator's <c>Lever Turn - Gas ON</c> disables during
+        /// descent and normally restores in <c>Doors Open Back Up</c> (which our B2 drop bypasses).
+        /// </summary>
+        public static void RestoreCliffElevatorDisabledMenus()
+        {
+            try
+            {
+                var uiCamGo = GameBridge.FindSceneObject("UI OVERLAY CAM") ?? GameObject.Find("/UI OVERLAY CAM");
+                if (uiCamGo == null) return;
+                Transform uiCamTf = uiCamGo.transform;
+
+                bool modalActive = NativeBlueprintUi.HasActiveModal;
+                int restored = 0;
+                for (int i = 0; i < CliffElevatorDisabledMenuPaths.Length; i++)
+                {
+                    if (modalActive && i < 2) continue;
+                    Transform tf = uiCamTf.Find(CliffElevatorDisabledMenuPaths[i]);
+                    if (tf == null) continue;
+                    var fsms = tf.GetComponents<PlayMakerFSM>();
+                    for (int f = 0; f < fsms.Length; f++)
+                    {
+                        var fsm = fsms[f];
+                        if (fsm != null && !fsm.enabled)
+                        {
+                            fsm.enabled = true;
+                            restored++;
+                        }
+                    }
+                }
+                if (restored > 0)
+                    ExpansionCore.DebugInfo($"[B2WorldIsolator] Re-enabled {restored} vanilla menu FSM(s) disabled by Cliff Elevator descent.");
+            }
+            catch (Exception ex)
+            {
+                ExpansionCore.DebugInfo($"[B2WorldIsolator] RestoreCliffElevatorDisabledMenus note: {ex.Message}");
             }
         }
 
@@ -175,6 +222,10 @@ namespace BluePrinceExpansion.Orindia
                             }
                         }
                     }
+
+                    // Mirror vanilla Doors Open Back Up's 3 SetProperty actions (re-enable Tab/Esc/R menu FSMs
+                    // that Lever Turn - Gas ON disabled on descent, since Prestate 2 bypasses Doors Open Back Up).
+                    RestoreCliffElevatorDisabledMenus();
                 }
 
                 Physics.SyncTransforms();
