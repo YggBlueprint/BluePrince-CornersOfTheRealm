@@ -75,9 +75,9 @@ namespace BluePrinceExpansion
                 {
                     RoomName = "Shrine",
                     MemoText = "IN VERRAN TRADITION, A LARGE HOUSE IS BLESSED BY FORTY-SIX OFFERINGS.",
-                    // Rest flat on the raised stone tile platform (Floor Collider Y=-0.9691) in front of the
-                    // statue base (statch collider Z=[-4.04..-2.71]), clear of the statue lap and offering bowl.
-                    LocalPos = new Vector3(-0.62f, -0.958f, -2.35f),
+                    // Rest flat on the visual stone tile altar platform (~Y=-0.573; Floor Collider sits ~0.40m lower)
+                    // directly in front of the statue base, clear of the statue knees and offering bowl.
+                    LocalPos = new Vector3(0.0f, -0.560f, -2.18f),
                     LocalYaw = 22f
                 },
                 ["Schoolhouse"] = new OuterRoomBlueMemoSpec
