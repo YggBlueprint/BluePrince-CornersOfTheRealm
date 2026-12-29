@@ -18,6 +18,21 @@ namespace BluePrinceRooms
         private static readonly List<CustomRoom> _rooms = new List<CustomRoom>();
         private static readonly Dictionary<string, CustomRoom> ByTemplate = new Dictionary<string, CustomRoom>(StringComparer.OrdinalIgnoreCase);
         private static readonly HashSet<string> _seededRoomsToday = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private static bool _monkReconciledToday;
+        private static readonly string[] MonkRemovalDeckNames =
+        {
+            "FRONT - Tier 1", "FRONT - Tier 1 G", "FRONTBACK - RARE", "FRONTBACK G - RARE",
+            "SOUTH PIERCE", "NORTH PIERCE", "NORTH PIERCE G",
+            "CORNER - Tier 1", "CORNER - Tier 1 G", "CORNER - RARE", "CORNER - RARE G",
+            "CENTER - Tier 1", "CENTER - Tier 1 G", "CENTER - Tier 2", "CENTER - Tier 2 G",
+            "CENTER - Tier 3", "CENTER - Tier 3 G",
+            "EDGECREEP EAST", "EDGECREEP WEST",
+            "EDGE ADVANCE WESTWING - G", "EDGE ADVANCE EASTWING - G",
+            "EDGE RETREAT WESTWING -  G", "EDGE RETREAT EASTTWING -  G",
+            "EDGECREEP - RARE", "EDGECREEP - RARE G",
+            "EDGEPIERCE EAST", "EDGEPIERCE WEST", "EDGEPIERCE G",
+            "EDGEPIERCE - RARE", "EDGEPIERCE - RARE G"
+        };
 
         public static int PackageCount => Packages.Count;
         public static int PakPackageCount => Packages.Count(p => p.IsFromPak);
@@ -37,6 +52,7 @@ namespace BluePrinceRooms
         internal static void ResetDailySeeding()
         {
             _seededRoomsToday.Clear();
+            _monkReconciledToday = false;
         }
 
         public static void LoadPackages(string root)
@@ -127,6 +143,8 @@ namespace BluePrinceRooms
                     Core.Log.Error($"Failed building room '{pkg.Name}': {ex}");
                 }
             }
+
+            RegisterCustomRoomsInMonkTables(engines);
         }
 
         private static readonly Dictionary<string, string> TagToPickerList = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -181,6 +199,223 @@ namespace BluePrinceRooms
                 // Seed base placement copies once per day (never clobber mid-day injections or normal pool depletion)
                 TrySeedRoomOnceForToday(room, planPicker, FindFallbackProxies);
             }
+
+            RegisterCustomRoomsInMonkTables(helper?.RoomSources != null ? helper.RoomSources.transform : null);
+        }
+
+        /// <summary>
+        /// Registers every custom room into Blue Prince's native Blessing of the Monk lookup tables:
+        /// - `/__SYSTEM/The Room Engines` (`PlayMakerArrayListProxy` "Directory"): uppercase engine name at deterministic index.
+        /// - `/DAY/SAVE SYSTEM/Room ID Table` (`PlayMakerHashTableProxy` "Room ID"): display name (and uppercase/upgrade aliases) -> index.
+        /// Both `DAY -> MONK BLESSING` and `MASTER PICKER - OVERRIDE -> Outer slot pick 2` require these entries
+        /// to map `Global Persistent.sleeproom` to the room engine in the Outer Room on the following day.
+        /// </summary>
+        internal static void RegisterCustomRoomsInMonkTables(Transform engines = null)
+        {
+            if (_rooms.Count == 0) return;
+            try
+            {
+                if (engines == null)
+                {
+                    var enginesGo = GameObject.Find("/__SYSTEM/The Room Engines") ?? GameBridge.FindSceneObject("The Room Engines");
+                    if (enginesGo != null) engines = enginesGo.transform;
+                }
+                var tableGo = GameObject.Find("/DAY/SAVE SYSTEM/Room ID Table") ?? GameBridge.FindSceneObject("Room ID Table");
+                if (engines == null || tableGo == null) return;
+
+                PlayMakerArrayListProxy dirProxy = null;
+                var aProxies = engines.GetComponents<PlayMakerArrayListProxy>();
+                for (int i = 0; i < aProxies.Length; i++)
+                {
+                    if (aProxies[i] != null && string.Equals(aProxies[i].referenceName, "Directory", StringComparison.OrdinalIgnoreCase))
+                    {
+                        dirProxy = aProxies[i];
+                        break;
+                    }
+                }
+
+                PlayMakerHashTableProxy idProxy = null;
+                var hProxies = tableGo.GetComponents<PlayMakerHashTableProxy>();
+                for (int i = 0; i < hProxies.Length; i++)
+                {
+                    if (hProxies[i] != null && string.Equals(hProxies[i].referenceName, "Room ID", StringComparison.OrdinalIgnoreCase))
+                    {
+                        idProxy = hProxies[i];
+                        break;
+                    }
+                }
+
+                var dirList = dirProxy?.arrayList;
+                var idTable = idProxy?.hashTable;
+                if (dirList == null || idTable == null) return;
+
+                int addedDir = 0;
+                int addedIds = 0;
+
+                for (int r = 0; r < _rooms.Count; r++)
+                {
+                    var room = _rooms[r];
+                    var pkg = room?.Package;
+                    if (pkg == null || string.IsNullOrWhiteSpace(pkg.EngineName)) continue;
+
+                    int idx = -1;
+                    for (int i = 0; i < dirList.Count; i++)
+                    {
+                        var item = dirList[i];
+                        if (item != null && string.Equals(item.ToString(), pkg.EngineName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            idx = i;
+                            break;
+                        }
+                    }
+                    if (idx < 0)
+                    {
+                        idx = dirList.Count;
+                        dirList.Add(pkg.EngineName);
+                        addedDir++;
+                    }
+
+                    void PutKey(string key)
+                    {
+                        if (string.IsNullOrWhiteSpace(key)) return;
+                        if (!idTable.ContainsKey(key))
+                        {
+                            idTable.Add(key, idx);
+                            addedIds++;
+                        }
+                    }
+
+                    PutKey(pkg.Name);
+                    PutKey(pkg.EngineName);
+                }
+
+                if (addedDir > 0 || addedIds > 0)
+                    Core.DebugInfo($"[RoomRegistry] Registered custom rooms in Monk tables (+{addedDir} Directory entries, +{addedIds} Room ID keys).");
+            }
+            catch (Exception ex)
+            {
+                Core.Log.Warning($"[RoomRegistry] RegisterCustomRoomsInMonkTables note: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Reconciles Blessing of the Monk at dawn if `DAY -> MONK BLESSING` ran before custom rooms were
+        /// injected into `Room ID Table` and `The Room Engines/Directory`.
+        /// Returns true once reconciliation is complete for today (or not needed), false to retry briefly.
+        /// </summary>
+        internal static bool TryReconcileMonkBlessingToday()
+        {
+            if (_monkReconciledToday) return true;
+            if (_rooms.Count == 0) return false;
+
+            try
+            {
+                RegisterCustomRoomsInMonkTables();
+
+                var bsGo = GameObject.Find("/DAY/BLESSING SET") ?? GameBridge.FindSceneObject("BLESSING SET");
+                var bsFsm = bsGo != null ? bsGo.GetComponent<PlayMakerFSM>() : null;
+                if (bsFsm == null) return false;
+
+                string bsState = bsFsm.ActiveStateName ?? "";
+                if (string.Equals(bsState, "State 1", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(bsState, "DARE MODE", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(bsState, "State 2", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false; // Wait for dawn blessing selection to settle
+                }
+
+                string blessing = bsFsm.FsmVariables.FindFsmString("Blessing Name")?.Value ?? "";
+                if (!string.Equals(blessing, "Monk", StringComparison.OrdinalIgnoreCase))
+                {
+                    _monkReconciledToday = true;
+                    return true;
+                }
+
+                var gpmGo = GameBridge.FindSceneObject("Global Persitent Manager");
+                var gpmFsm = gpmGo != null ? gpmGo.GetComponent<PlayMakerFSM>() : null;
+                string sleepRoom = gpmFsm?.FsmVariables.FindFsmString("sleeproom")?.Value ?? "";
+                if (string.IsNullOrWhiteSpace(sleepRoom))
+                {
+                    _monkReconciledToday = true;
+                    return true;
+                }
+
+                CustomRoom matched = FindCustomRoomBySleepName(sleepRoom);
+                if (matched == null)
+                {
+                    _monkReconciledToday = true;
+                    return true;
+                }
+
+                var dayGo = GameObject.Find("/DAY") ?? GameBridge.FindSceneObject("DAY");
+                PlayMakerFSM dayFsm = null;
+                if (dayGo != null)
+                {
+                    var fsms = dayGo.GetComponents<PlayMakerFSM>();
+                    for (int i = 0; i < fsms.Length; i++)
+                    {
+                        if (fsms[i] != null && fsms[i].FsmVariables.FindFsmBool("monk set") != null)
+                        {
+                            dayFsm = fsms[i];
+                            break;
+                        }
+                    }
+                }
+                if (dayFsm == null) return false;
+
+                var dayMonkVar = dayFsm.FsmVariables.FindFsmBool("monk set");
+                if (dayMonkVar != null && !dayMonkVar.Value)
+                {
+                    dayMonkVar.Value = true;
+
+                    // Mirror vanilla DAY -> MONK BLESSING: remove the Monk-blessed room from Manor decks
+                    // so it moves cleanly to the Outer Room draft today.
+                    if (matched.Definition != null)
+                    {
+                        var planPicker = GameObject.Find("/__SYSTEM/THE DRAFT/PLAN PICKER");
+                        if (planPicker != null)
+                        {
+                            for (int d = 0; d < MonkRemovalDeckNames.Length; d++)
+                            {
+                                var deckTf = planPicker.transform.Find(MonkRemovalDeckNames[d]);
+                                var list = deckTf?.GetComponent<PlayMakerArrayListProxy>()?.arrayList;
+                                if (list == null) continue;
+                                for (int j = list.Count - 1; j >= 0; j--)
+                                {
+                                    if (list[j] != null && list[j].Pointer == matched.Definition.Pointer)
+                                        list.RemoveAt(j);
+                                }
+                            }
+                        }
+                    }
+
+                    Core.DebugInfo($"[RoomRegistry] Reconciled Blessing of the Monk for custom room '{matched.Package.Name}' (sleeproom='{sleepRoom}', DAY.monk set=true).");
+                }
+
+                _monkReconciledToday = true;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Core.Log.Warning($"[RoomRegistry] TryReconcileMonkBlessingToday note: {ex.Message}");
+                return false;
+            }
+        }
+
+        private static CustomRoom FindCustomRoomBySleepName(string sleepRoom)
+        {
+            if (string.IsNullOrWhiteSpace(sleepRoom)) return null;
+            string trimmed = sleepRoom.Trim();
+            for (int i = 0; i < _rooms.Count; i++)
+            {
+                var r = _rooms[i];
+                var pkg = r?.Package;
+                if (pkg == null) continue;
+                if (string.Equals(pkg.Name, trimmed, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(pkg.EngineName, trimmed, StringComparison.OrdinalIgnoreCase))
+                    return r;
+            }
+            return null;
         }
 
         internal static void RefreshDraftAvailability()

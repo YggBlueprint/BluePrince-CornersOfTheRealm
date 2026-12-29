@@ -123,7 +123,7 @@ namespace BluePrinceExpansion
         private static readonly string[] _manualCornerRoomNames = { "", "", "", "" };
 
         private static readonly Vector3 OuterRoomPos = new Vector3(-33.7815f, -1.328f, 10.1183f);
-        private const float OutcomeMessageDuration = 5.5f;
+        public const float OutcomeMessageDuration = 10.0f;
         private static string _pendingOutcomeMessage;
 
         private readonly Dictionary<string, int> _roomColorMaskCache =

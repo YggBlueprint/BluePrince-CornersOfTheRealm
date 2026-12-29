@@ -83,10 +83,21 @@ namespace BluePrinceFramework.Player
             }
         }
 
+        private static readonly string[] ExteriorSectorRelPaths =
+        {
+            "SOUTH SECTOR",
+            "EAST SECTOR",
+            "WEST SECTOR",
+            "_NORTH EAST SECTOR",
+            "DRIVE SECTOR"
+        };
+
         /// <summary>
         /// Ensures surface Manor GridManager (<see cref="GridState.NORMAL"/> + room colliders),
-        /// <c>/ROOMS</c> and <c>/TERRAIN</c> cullers, and <c>FirstPersonController.EnableYCheck</c>
-        /// are active whenever any warp or recovery intentionally targets the Mount Holly surface world.
+        /// <c>/ROOMS</c>, <c>/THE MANSION</c>, <c>/TERRAIN</c> (plus all 5 exterior sector cullers,
+        /// <c>GRASS EDGE</c>, and <c>_CAMPSITE</c> that one-way Blackbridge Grotto / Overlook triggers
+        /// disable), <c>/DAY/FOG FADER</c>, and <c>FirstPersonController.EnableYCheck</c> are restored
+        /// whenever any warp, flight, or recovery intentionally targets the Mount Holly surface world.
         /// </summary>
         public static void EnsureSurfaceWorldReady()
         {
@@ -109,7 +120,7 @@ namespace BluePrinceFramework.Player
                 }
 
                 // Wake /ROOMS master Culler if disabled while underground or outdoors
-                var roomsGo = GameObject.Find("/ROOMS");
+                var roomsGo = GameSceneCache.GetRoomsRoot();
                 if (roomsGo != null)
                 {
                     if (!roomsGo.activeSelf)
@@ -122,9 +133,25 @@ namespace BluePrinceFramework.Player
                     }
                 }
 
+                // Restore /THE MANSION (disabled by Cull - Grotto/ON Box when entering Blackbridge Grotto /
+                // Orindian Ruins Overlook — bypassed whenever the player flies or teleports away instead of
+                // walking back through Cull - Grotto/OFF Box, otherwise leaving the Manor shell half-culled!)
+                var mansionGo = GameSceneCache.GetMansionRoot();
+                if (mansionGo != null)
+                {
+                    if (!mansionGo.activeSelf)
+                        mansionGo.SetActive(true);
+                    var staticMansion = mansionGo.transform.Find("_STATIC - mansion");
+                    if (staticMansion != null && !staticMansion.gameObject.activeSelf)
+                        staticMansion.gameObject.SetActive(true);
+                }
+
                 var terrainGo = GameSceneCache.GetTerrainRoot();
                 if (terrainGo != null)
                 {
+                    if (!terrainGo.activeSelf)
+                        terrainGo.SetActive(true);
+
                     var terrainCuller = terrainGo.GetComponent<Culler>();
                     if (terrainCuller != null && terrainCuller.CullingType == CullingState.Forced_off)
                     {
@@ -135,6 +162,49 @@ namespace BluePrinceFramework.Player
                             terrainCuller.AutoBehaviour();
                         }
                         catch { }
+                    }
+
+                    // Restore exterior sector ExternalObjects / Cullers stuck in Forced_off after bypassing
+                    // one-way triggers (e.g. Cull - For Court Access/OFF Box in Blackbridge Grotto tunnel
+                    // forces DRIVE SECTOR, WEST SECTOR, and _NORTH EAST SECTOR to Forced_off).
+                    Transform terrainTf = terrainGo.transform;
+                    for (int i = 0; i < ExteriorSectorRelPaths.Length; i++)
+                    {
+                        var secTf = terrainTf.Find(ExteriorSectorRelPaths[i]);
+                        if (secTf == null) continue;
+                        var secGo = secTf.gameObject;
+                        Culler secCuller = secGo.GetComponent<ExternalObjects>() ?? secGo.GetComponent<Culler>();
+                        if (secCuller != null && secCuller.CullingType == CullingState.Forced_off)
+                        {
+                            secCuller.CullingType = CullingState.Auto;
+                            if (secGo.activeInHierarchy)
+                            {
+                                try { secCuller.AutoBehaviour(); } catch { }
+                            }
+                        }
+                    }
+
+                    // Restore /TERRAIN/GRASS EDGE (disabled by Cull - For Court Access/OFF Box)
+                    // and /TERRAIN/EAST SECTOR/_CAMPSITE (disabled by Cull - Court Cliff/OFF Box (1))
+                    var grassEdge = terrainTf.Find("GRASS EDGE");
+                    if (grassEdge != null && !grassEdge.gameObject.activeSelf)
+                        grassEdge.gameObject.SetActive(true);
+
+                    var campsite = terrainTf.Find("EAST SECTOR/_CAMPSITE");
+                    if (campsite != null && !campsite.gameObject.activeSelf)
+                        campsite.gameObject.SetActive(true);
+                }
+
+                // Reset /DAY/FOG FADER if stuck in Reddington View ("State 5") after flying out of the Overlook
+                // while CharacterController was disabled (bypassing Fog Swap Collider - Reddington OnTriggerExit).
+                var dayGo = GameSceneCache.FindTopLevelSceneObject("DAY");
+                var fogFaderTf = dayGo != null ? dayGo.transform.Find("FOG FADER") : null;
+                if (fogFaderTf != null && fogFaderTf.gameObject.activeInHierarchy)
+                {
+                    var fogFsm = fogFaderTf.GetComponent<PlayMakerFSM>();
+                    if (fogFsm != null && string.Equals(fogFsm.ActiveStateName, "State 5", StringComparison.Ordinal))
+                    {
+                        try { fogFsm.SendEvent("Return to Previous"); } catch { }
                     }
                 }
 

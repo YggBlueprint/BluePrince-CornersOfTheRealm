@@ -1812,8 +1812,9 @@ namespace BluePrinceExpansion.World
             }
             else if (string.Equals(roomName, "Shrine", StringComparison.OrdinalIgnoreCase))
             {
-                trimPos = new Vector3(-1.35f, 0.0f, -3.10f);
-                trimYaw = 45f;
+                // Shrine is an open sunken cavern around the central hooded statue with no flat interior wall;
+                // the shared Rustic Doorway already frames the entrance with Exterior + Interior climbing vines.
+                includeTrim = false;
             }
             else if (string.Equals(roomName, "Tomb", StringComparison.OrdinalIgnoreCase))
             {

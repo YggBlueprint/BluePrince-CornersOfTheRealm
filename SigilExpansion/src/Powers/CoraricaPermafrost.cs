@@ -131,6 +131,17 @@ namespace BluePrinceExpansion.Powers
             _instance._sealedTodayDisplayName = src.CoraricaSealedTodayDisplayName ?? "";
             _instance._sealedTodayCoord = src.CoraricaSealedTodayCoord ?? "";
 
+            // Re-attach map frost overlays for any rooms sealed earlier today
+            for (int i = 0; i < _instance._sealedTodayCoords.Count; i++)
+            {
+                string coord = _instance._sealedTodayCoords[i];
+                if (string.IsNullOrWhiteSpace(coord) || coord.Length < 2) continue;
+                int col = char.ToUpperInvariant(coord[0]) - 'A';
+                if (col < 0 || col > 4) continue;
+                if (!int.TryParse(coord.Substring(1), out int oneBasedRank) || oneBasedRank < 1 || oneBasedRank > 9) continue;
+                _instance.AttachBaseGameFrostOverlay((oneBasedRank - 1) * 5 + col + 1);
+            }
+
             // Suppress duplicate morning spawn — QuickLoad's LayoutManager already restored all rooms!
             _instance._awaitingDayResolution = false;
             _instance._pendingMorningSpawn = false;
@@ -147,20 +158,21 @@ namespace BluePrinceExpansion.Powers
             var pool = ExpansionSceneCache.GetRoomSpawnPools();
             if (src.CoraricaPreservedTileIndices != null && pool != null)
             {
+                GetManorGridOrigin(out float originX, out float originZ);
                 for (int i = 0; i < src.CoraricaPreservedTileIndices.Count; i++)
                 {
                     int tileIdx = src.CoraricaPreservedTileIndices[i];
                     if (tileIdx < 1 || tileIdx > 45) continue;
                     int col = (tileIdx - 1) % 5;
                     int rank = (tileIdx - 1) / 5;
-                    float targetX = 15f + col * 10f;
-                    float targetZ = 10f + rank * 10f;
+                    float targetX = originX + col * 10f;
+                    float targetZ = originZ + rank * 10f;
                     for (int c = 0; c < pool.transform.childCount; c++)
                     {
                         var ch = pool.transform.GetChild(c);
                         if (ch == null || !ch.gameObject.activeInHierarchy) continue;
                         Vector3 pos = ch.position;
-                        if (Mathf.Abs(pos.x - targetX) <= 2.5f && Mathf.Abs(pos.z - targetZ) <= 2.5f)
+                        if (Mathf.Abs(pos.x - targetX) <= 2.5f && Mathf.Abs(pos.z - targetZ) <= 2.5f && pos.y > -4f)
                         {
                             _instance._preservedRoomTfs.Add(ch);
                             _instance._preservedSpawnedRooms.Add((ch.gameObject, tileIdx, null, 0));

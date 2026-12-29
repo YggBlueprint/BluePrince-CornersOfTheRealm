@@ -397,7 +397,7 @@ namespace BluePrinceExpansion.World
                 if (_pendingFurryMessage && !NativeBlueprintUi.IsBlueprintMenuVisibleOnScreen())
                 {
                     _pendingFurryMessage = false;
-                    GameBridge.ShowMessage(MoraJaiHouseManager.GetOutcomeMessage(MoraJaiColor.Purple), 5.5f);
+                    GameBridge.ShowMessage(MoraJaiHouseManager.GetOutcomeMessage(MoraJaiColor.Purple), MoraJaiHouseManager.OutcomeMessageDuration);
                 }
 
                 // 1. Permanent Unlock morning benefit: Entrance Hall cat + 2 Ivory Dice
@@ -476,7 +476,7 @@ namespace BluePrinceExpansion.World
                 if (NativeBlueprintUi.IsBlueprintMenuVisibleOnScreen())
                     _instance._pendingFurryMessage = true;
                 else
-                    GameBridge.ShowMessage(MoraJaiHouseManager.GetOutcomeMessage(MoraJaiColor.Purple), 5.5f);
+                    GameBridge.ShowMessage(MoraJaiHouseManager.GetOutcomeMessage(MoraJaiColor.Purple), MoraJaiHouseManager.OutcomeMessageDuration);
             }
 
             if (_instance._bedroomPhase == BedroomCatPhase.Inactive)

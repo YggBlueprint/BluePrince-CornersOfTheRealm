@@ -57,6 +57,7 @@ namespace BluePrinceExpansion.World
         private GameObject _ofhDriveBridge1Go;
         private GameObject _onlyFromRoadGo;
         private GameObject _onlyFromGateGo;
+        private GameObject _mansionRootGo;
         private GameObject _mansionStaticGo;
         private GameObject _eSideFacadeGo;
         private readonly GameObject[] _eastFacadeRankSlots = new GameObject[9]; // ESideFacade/1 .. 9
@@ -77,7 +78,10 @@ namespace BluePrinceExpansion.World
         private GameObject _orindianAltViewsGo;
 
         private GameObject _northEastSectorGo;
+        private Culler _northEastSectorExt;
         private GameObject _westSectorGo;
+        private Culler _westSectorExt;
+        private GameObject _grassEdgeGo;
         private GameObject _terrainWestGo;
         private GameObject _terrainWestTopGo;
         private GameObject _westNorthRiverDriveGo;
@@ -154,6 +158,8 @@ namespace BluePrinceExpansion.World
 
         private bool _playerInOrindianRuins;
         private bool _forcingCliffVista;
+        private bool _hidDriveSectorForOrindian;
+        private bool _hidGrassEdgeForOrindian;
         private bool _hidNorthEastSector;
         private bool _northEastSectorWasActive;
         private bool _hidWestSector;
@@ -294,6 +300,7 @@ namespace BluePrinceExpansion.World
             _ofhDriveBridge1Go = null;
             _onlyFromRoadGo = null;
             _onlyFromGateGo = null;
+            _mansionRootGo = null;
             _mansionStaticGo = null;
             _eSideFacadeGo = null;
             Array.Clear(_eastFacadeRankSlots, 0, _eastFacadeRankSlots.Length);
@@ -314,7 +321,10 @@ namespace BluePrinceExpansion.World
             _orindianAltViewsGo = null;
 
             _northEastSectorGo = null;
+            _northEastSectorExt = null;
             _westSectorGo = null;
+            _westSectorExt = null;
+            _grassEdgeGo = null;
             _terrainWestGo = null;
             _terrainWestTopGo = null;
             _westNorthRiverDriveGo = null;
@@ -352,6 +362,8 @@ namespace BluePrinceExpansion.World
 
             _playerInOrindianRuins = false;
             _forcingCliffVista = false;
+            _hidDriveSectorForOrindian = false;
+            _hidGrassEdgeForOrindian = false;
             _hidNorthEastSector = false;
             _northEastSectorWasActive = false;
             _hidWestSector = false;
@@ -400,6 +412,7 @@ namespace BluePrinceExpansion.World
                     {
                         Vector3 p = player.position;
                         UpdateEastSecretGardenOverlap(p);
+                        UpdatePlayerInOrindianRuinsState(p);
                         UpdateEastAndFacadeVisibility(p);
                         UpdateCliffsideAndSectorVisibility(p);
                         UpdateOverlookCavernUndergroundGuard(p);
@@ -496,7 +509,8 @@ namespace BluePrinceExpansion.World
             var ofgTr = terrainTf.Find("DRIVE SECTOR/ALWAYS ON/ONLY FROM GATE");
             _onlyFromGateGo = ofgTr != null ? ofgTr.gameObject : null;
 
-            var mansionRoot = GameObject.Find("/THE MANSION");
+            var mansionRoot = BluePrinceFramework.Scene.GameSceneCache.GetMansionRoot();
+            _mansionRootGo = mansionRoot;
             if (mansionRoot != null)
             {
                 var staticTr = mansionRoot.transform.Find("_STATIC - mansion");
@@ -570,10 +584,21 @@ namespace BluePrinceExpansion.World
             }
 
             var neTf = terrainTf.Find("_NORTH EAST SECTOR");
-            if (neTf != null) _northEastSectorGo = neTf.gameObject;
+            if (neTf != null)
+            {
+                _northEastSectorGo = neTf.gameObject;
+                _northEastSectorExt = _northEastSectorGo.GetComponent<ExternalObjects>() ?? _northEastSectorGo.GetComponent<Culler>();
+            }
 
             var wsTf = terrainTf.Find("WEST SECTOR");
-            if (wsTf != null) _westSectorGo = wsTf.gameObject;
+            if (wsTf != null)
+            {
+                _westSectorGo = wsTf.gameObject;
+                _westSectorExt = _westSectorGo.GetComponent<ExternalObjects>() ?? _westSectorGo.GetComponent<Culler>();
+            }
+
+            var geTf = terrainTf.Find("GRASS EDGE");
+            if (geTf != null) _grassEdgeGo = geTf.gameObject;
 
             var twTf = terrainTf.Find("WEST SECTOR/Terrain - West ");
             if (twTf != null) _terrainWestGo = twTf.gameObject;
@@ -1299,15 +1324,22 @@ namespace BluePrinceExpansion.World
 
             bool inManorInterior = IsInsideManorInterior(p) || _insideEastSecretGarden;
             bool insideRoom46 = IsInsideRoom46Interior(p);
+            bool inOrindian = _playerInOrindianRuins;
 
             // 1. ONLY FROM ROAD (hidden inside gardens; fake East Garden proxy tris are stripped by EastGardenPergolaController)
             //    & ONLY FROM GATE (vanilla proxy for East Garden trees when ONLY FROM HOUSE is OFF — keep hidden across
             //    the ENTIRE Front Grounds region where ONLY FROM HOUSE is forced ON so its 6 back-of-East-Garden proxy
             //    trees `TREE UI 56..61` never double-draw and then pop out at X=48 / Z=-18 when approaching the thorny arch!)
+            //    CRITICAL: Exclude `inOrindian` from ALL East Garden / Front Grounds / Surface Exterior Recovery envelopes!
+            //    Vanilla `Cull - For Court Access/OFF Box` (Z=39.85, just past the Grotto Techno Door) sets `DRIVE SECTOR`,
+            //    `_NORTH EAST SECTOR`, and `WEST SECTOR` to `Forced_off` and disables `GRASS EDGE`. Orindian Ruins' fissure
+            //    and dais extend into X[62.7..86.0], Z[58..107] — letting `inGardens` or `inSurfaceExteriorEnvelope` match
+            //    there forces `DRIVE SECTOR` ON (popping its green hillside & `Road Rocks` directly across the fissure and
+            //    re-enabling `ONLY FROM GATE`'s floating tree cutouts behind the Throne Room dais).
             bool inEastGroundsOrCampsite = (p.y <= 0.5f) && (
                 (p.x >= 84.0f && p.z >= -45.0f && p.z <= 55.0f) ||
                 (p.x >= 78.5f && p.z >= -45.0f && p.z <= 16.0f));
-            bool inGardens = !inManorInterior && (p.y > -3.5f) && (p.z >= 18.0f && p.z <= 125.0f && p.x >= 5.0f && p.x <= 86.0f);
+            bool inGardens = !inManorInterior && !inOrindian && (p.y > -3.5f) && (p.z >= 18.0f && p.z <= 125.0f && p.x >= 5.0f && p.x <= 86.0f);
             var terrainRoot = ExpansionSceneCache.GetTerrainRoot();
             bool terrainActive = terrainRoot != null && terrainRoot.activeSelf;
 
@@ -1316,7 +1348,7 @@ namespace BluePrinceExpansion.World
             // while never churning /TERRAIN children once vanilla's underground entrance cull boxes disable /TERRAIN.
             bool inSurfaceFrontGrounds = p.y > -3.5f && p.x >= -15.0f && p.x <= 78.5f && p.z >= -55.0f && p.z < 9.8f;
             bool inSubsurfaceCliffStairs = terrainActive && p.y > -12.5f && p.y <= -3.5f && p.x >= -15.0f && p.x <= 78.5f && p.z >= -55.0f && p.z < 9.8f;
-            bool nearFrontGroundsOrGarden = !inManorInterior && !inEastGroundsOrCampsite && (
+            bool nearFrontGroundsOrGarden = !inManorInterior && !inOrindian && !inEastGroundsOrCampsite && (
                 inSurfaceFrontGrounds ||
                 inSubsurfaceCliffStairs ||
                 (p.y > -4.5f && p.x >= 59.8f && p.x <= 78.5f && p.z >= -18.0f && p.z <= 112.0f) ||
@@ -1330,13 +1362,23 @@ namespace BluePrinceExpansion.World
             //     edge-triggered `EnvironmentPart` (which streams `GroundPanel 2c..8c Mesh` — the East Garden floor!) and
             //     `DRIVE SECTOR` / `SOUTH SECTOR` / `EAST SECTOR` `ExternalObjects` unloaded/culled, alongside disabled
             //     `mansion Entrance` / `NonEntrance` / `_CLIFF TO CULL` / `HIDE FROM HOUSE`.
-            //     Strictly gated to `p.y > -3.5f && !inManorInterior && !insideRoom46` so South Basement (`Y <= -3.5`),
-            //     Manor interior, and Room 46 (`46 Cull - terrain`) are never disturbed.
-            bool inSurfaceExteriorEnvelope = !inManorInterior && !insideRoom46 && !inEastGroundsOrCampsite && (p.y > -3.5f) && (
+            //     Strictly gated to `p.y > -3.5f && !inManorInterior && !insideRoom46 && !inOrindian` so South Basement (`Y <= -3.5`),
+            //     Manor interior, Room 46 (`46 Cull - terrain`), and Blackbridge Grotto / Orindian Ruins are never disturbed.
+            bool inSurfaceExteriorEnvelope = !inManorInterior && !insideRoom46 && !inOrindian && !inEastGroundsOrCampsite && (p.y > -3.5f) && (
                 inGardens ||
                 inSurfaceFrontGrounds ||
                 (p.x >= 59.8f && p.x <= 78.5f && p.z >= -18.0f && p.z <= 112.0f) ||
                 (p.x >= 8.0f && p.x <= 78.5f && p.z >= 99.8f && p.z <= 122.0f));
+
+            // 0. Ensure /THE MANSION root is active anywhere inside the Manor interior or on the surface grounds
+            //    outside Blackbridge Grotto / Overlook (repairs Cull - Grotto/ON Box if bypassed via flight/warp).
+            if (!_playerInOrindianRuins && (inManorInterior || inSurfaceExteriorEnvelope))
+            {
+                if (_mansionRootGo == null)
+                    _mansionRootGo = BluePrinceFramework.Scene.GameSceneCache.GetMansionRoot();
+                if (_mansionRootGo != null && !_mansionRootGo.activeSelf)
+                    _mansionRootGo.SetActive(true);
+            }
 
             if (inSurfaceExteriorEnvelope)
             {
@@ -1357,6 +1399,9 @@ namespace BluePrinceExpansion.World
                     _terrainCuller.CullingType = CullingState.Forced_on;
                     try { _terrainCuller.TurnOn(); } catch { }
                 }
+
+                if (_grassEdgeGo != null && !_grassEdgeGo.activeSelf)
+                    _grassEdgeGo.SetActive(true);
 
                 if (_driveSectorGo != null && !_driveSectorGo.activeSelf)
                     _driveSectorGo.SetActive(true);
@@ -1382,8 +1427,10 @@ namespace BluePrinceExpansion.World
                     _eastSectorGo.SetActive(true);
                 ForceSectorCullerOn(_eastSectorExt, ref _forcedEastSectorExt);
 
-                // Ensure full exterior Manor house shell & front Entrance wing are active (repairs `Cull - Entrance/OFF Box`
-                // and bypassed `House Collider` / `Cull - Cliff Area` triggers when exiting through Belvedere)
+                // Ensure full exterior Manor house shell & front Entrance wing are active (repairs `Cull - Entrance/OFF Box`,
+                // `Cull - Grotto/ON Box`, and bypassed `House Collider` / `Cull - Cliff Area` triggers)
+                if (_mansionRootGo != null && !_mansionRootGo.activeSelf)
+                    _mansionRootGo.SetActive(true);
                 if (_mansionStaticGo != null && !_mansionStaticGo.activeSelf)
                     _mansionStaticGo.SetActive(true);
                 if (_nonEntranceGo != null && !_nonEntranceGo.activeSelf)
@@ -1428,7 +1475,7 @@ namespace BluePrinceExpansion.World
                 else if (_hidOnlyFromRoad && p.z < 4.0f)
                 {
                     _hidOnlyFromRoad = false;
-                    if (p.y > -4.5f && !_onlyFromRoadGo.activeSelf)
+                    if (!inOrindian && p.y > -4.5f && !_onlyFromRoadGo.activeSelf)
                         _onlyFromRoadGo.SetActive(true);
                 }
             }
@@ -1446,7 +1493,7 @@ namespace BluePrinceExpansion.World
                 else if (_hidOnlyFromGate)
                 {
                     _hidOnlyFromGate = false;
-                    if (!inManorInterior && p.y > -4.5f && !_onlyFromGateGo.activeSelf)
+                    if (!inManorInterior && !inOrindian && p.y > -4.5f && !_onlyFromGateGo.activeSelf)
                         _onlyFromGateGo.SetActive(true);
                 }
             }
@@ -1454,7 +1501,7 @@ namespace BluePrinceExpansion.World
             // 2. Manor East exterior facade (/THE MANSION/_STATIC - mansion/ESideFacade) active strictly outside
             //    the Manor interior: South Front Driveway approach (Z < 9.8), Pergola, East Garden & East-North Cove.
             //    All 9 ESideFacade rank meshes extend into X[38.96..61.79], so ESideFacade must NEVER activate indoors!
-            bool inEastApproachOrCove = !inManorInterior && (p.y > -3.5f) && (
+            bool inEastApproachOrCove = !inManorInterior && !inOrindian && (p.y > -3.5f) && (
                 (p.x >= 48.0f && p.x <= 77.2f && p.z >= -18.0f && p.z < 9.8f) ||
                 (p.x >= 59.8f && p.x <= 77.2f && p.z >= -18.0f && p.z <= 112.0f));
             if (_eSideFacadeGo != null)
@@ -1533,7 +1580,7 @@ namespace BluePrinceExpansion.World
 
             if (_onlyFromHouseGo == null) return;
 
-            if (inEastGroundsOrCampsite)
+            if (inEastGroundsOrCampsite || inOrindian)
             {
                 if (_onlyFromHouseGo.activeSelf)
                     _onlyFromHouseGo.SetActive(false);
@@ -1561,13 +1608,15 @@ namespace BluePrinceExpansion.World
         // --------------------------------------------------------------------
         // Per-Frame O(1) Cliff Vista, Orindian Ruins & Occluded Side-Sector Culling
         // --------------------------------------------------------------------
-        private void UpdateCliffsideAndSectorVisibility(Vector3 p)
+        private void UpdatePlayerInOrindianRuinsState(Vector3 p)
         {
             if (BluePrinceFramework.World.MountHollyManorZone.Instance.IsIsolated)
                 return;
 
-            // Distinguish Blackbridge Grotto / Orindian Ruins Overlook visitors (X >= 74) from Garden explorers (X <= 73.5, ground Y < 2.20)
-            // so standing on the western edge of the elevated Overlook floor (Y ~ 2.69) never flips _playerInOrindianRuins off!
+            // Distinguish Blackbridge Grotto / Orindian Ruins Overlook visitors (X >= 74, or elevated Overlook dais
+            // X[62.5..74.0], Y >= 2.20, Z >= 75) from East Garden / Belvedere explorers (X < 74, ground Y < 2.20)
+            // so standing on the western edge of the elevated Overlook floor (Y ~ 2.69..3.6) never flips
+            // _playerInOrindianRuins off, while warping back to East Garden/Belvedere flips it off immediately.
             // Between Z[14.5..48] (Blackbridge Grotto hall & tunnel), sync _playerInOrindianRuins directly with vanilla's
             // `Cull - Court Cliff (once revealed)` ON/OFF boxes (Z[14.7..16.0] / Z[13.0..14.0]) via _courtCliffGo.activeSelf so
             // walking back toward Grotto never prematurely strips _COURT CLIFF and leaves the tunnel leading into void!
@@ -1578,13 +1627,21 @@ namespace BluePrinceExpansion.World
                     _playerInOrindianRuins = true;
                 else if (p.x >= 74.0f && !courtCliffActive)
                     _playerInOrindianRuins = false;
-                else if (p.x < 65.5f && p.y < 2.20f)
+                else if (p.x >= 62.5f && p.y >= 2.20f && p.z >= 75.0f && courtCliffActive)
+                    _playerInOrindianRuins = true;
+                else if (p.x < 62.5f || (p.x < 74.0f && p.y < 2.20f))
                     _playerInOrindianRuins = false;
             }
             else
             {
                 _playerInOrindianRuins = false;
             }
+        }
+
+        private void UpdateCliffsideAndSectorVisibility(Vector3 p)
+        {
+            if (BluePrinceFramework.World.MountHollyManorZone.Instance.IsIsolated)
+                return;
 
             // Sightline-Before-Threshold bounds: active from South Front Driveway approach (Z < 9.8),
             // Pergola & East Garden (X >= 59.8), Belvedere & Room 46 (Z >= 99.8), Antechamber north door,
@@ -1638,6 +1695,7 @@ namespace BluePrinceExpansion.World
 
             if (wantsCliffVista)
             {
+                RestoreOrindianSuppressedDriveSector();
                 _forcingCliffVista = true;
 
                 if (wantsSurfaceCliffVista && (!inManorInterior || inAntechamberNorthDoor) && terrainRoot != null && !terrainRoot.activeSelf)
@@ -1705,11 +1763,42 @@ namespace BluePrinceExpansion.World
                 if (_overlookVanillaCavernGo != null && !_overlookVanillaCavernGo.activeSelf)
                     _overlookVanillaCavernGo.SetActive(true);
 
+                // Past Blackbridge Grotto's Techno Door (`Cull - For Court Access/OFF Box` at Z=39.85),
+                // vanilla forces `DRIVE SECTOR` off and disables `GRASS EDGE` so DRIVE SECTOR's hillside
+                // (`_Combined Mesh [WATER - JUST RECEIEVE]`, `Road Rocks`) and `ONLY FROM GATE` tree cutouts
+                // never intersect the Orindian Ruins fissure or float behind the Throne Room dais.
+                // Enforce this past Z>=42.0f too (covers QuickLoad / warps bypassing the OFF Box) and release
+                // cleanly if walking back south of `ON Box` (Z<38.5f) or exiting Orindian Ruins.
+                if (p.z >= 42.0f)
+                {
+                    if (_driveSectorExt != null && _driveSectorExt.CullingType != CullingState.Forced_off)
+                    {
+                        _driveSectorExt.CullingType = CullingState.Forced_off;
+                        try { _driveSectorExt.TurnOff(); } catch { }
+                        _hidDriveSectorForOrindian = true;
+                    }
+                    if (_driveSectorGo != null && _driveSectorGo.activeSelf)
+                    {
+                        _driveSectorGo.SetActive(false);
+                        _hidDriveSectorForOrindian = true;
+                    }
+                    if (_grassEdgeGo != null && _grassEdgeGo.activeSelf)
+                    {
+                        _grassEdgeGo.SetActive(false);
+                        _hidGrassEdgeForOrindian = true;
+                    }
+                }
+                else if (p.z < 38.5f)
+                {
+                    RestoreOrindianSuppressedDriveSector();
+                }
+
                 HideWestSectorOnly();
                 _forcingCliffVista = false;
             }
-            else if (_forcingCliffVista || _hidNorthEastSector || _hidWestSector || _hidTerrainWest)
+            else if (_forcingCliffVista || _hidNorthEastSector || _hidWestSector || _hidTerrainWest || _hidDriveSectorForOrindian || _hidGrassEdgeForOrindian)
             {
+                RestoreOrindianSuppressedDriveSector();
                 // CRITICAL: Only deactivate _COURT CLIFF / AlternateViews when WE forced them on from
                 // the East/Belvedere side (_forcingCliffVista == true)! When exiting _playerInOrindianRuins
                 // southward into Blackbridge Grotto, only _hidWestSector/_hidTerrainWest are true — vanilla's
@@ -1726,6 +1815,15 @@ namespace BluePrinceExpansion.World
                         _orindianRuinsColGo.SetActive(true);
                     if (_orindianCliffPlinthGo != null && _orindianCliffPlinthGo.activeSelf)
                         _orindianCliffPlinthGo.SetActive(false);
+                    if (_orindianAltViewsGo != null && _orindianAltViewsGo.activeSelf)
+                        _orindianAltViewsGo.SetActive(false);
+                    if (_courtCliffGo != null && _courtCliffGo.activeSelf)
+                        _courtCliffGo.SetActive(false);
+                }
+                else if (!(p.x >= 74.0f && p.z >= 14.5f && p.z <= 55.0f))
+                {
+                    // Player left Orindian Ruins Overlook via flight/teleport (not via Grotto tunnel):
+                    // clear lingering Overlook Alternate Views / _COURT CLIFF so proxy ridges never bleed over Campsite/Orchard!
                     if (_orindianAltViewsGo != null && _orindianAltViewsGo.activeSelf)
                         _orindianAltViewsGo.SetActive(false);
                     if (_courtCliffGo != null && _courtCliffGo.activeSelf)
@@ -1795,17 +1893,58 @@ namespace BluePrinceExpansion.World
                 _westNorthRiverDriveGo.SetActive(false);
         }
 
+        private void RestoreOrindianSuppressedDriveSector()
+        {
+            if (_hidDriveSectorForOrindian)
+            {
+                _hidDriveSectorForOrindian = false;
+                if (_driveSectorExt != null && _driveSectorExt.CullingType == CullingState.Forced_off)
+                {
+                    _driveSectorExt.CullingType = CullingState.Auto;
+                    try { _driveSectorExt.AutoBehaviour(); } catch { }
+                }
+                else if (_driveSectorGo != null && !_driveSectorGo.activeSelf)
+                {
+                    _driveSectorGo.SetActive(true);
+                }
+            }
+            if (_hidGrassEdgeForOrindian)
+            {
+                _hidGrassEdgeForOrindian = false;
+                if (_grassEdgeGo != null && !_grassEdgeGo.activeSelf)
+                    _grassEdgeGo.SetActive(true);
+            }
+        }
+
         private void RestoreSideSectors()
         {
             if (_hidNorthEastSector && _northEastSectorGo != null)
             {
                 _northEastSectorGo.SetActive(_northEastSectorWasActive);
                 _hidNorthEastSector = false;
+                if (_northEastSectorGo.activeInHierarchy && _northEastSectorExt != null)
+                {
+                    if (_northEastSectorExt.CullingType == CullingState.Forced_off)
+                        _northEastSectorExt.CullingType = CullingState.Auto;
+                    if (_northEastSectorExt.CullingType == CullingState.Auto)
+                    {
+                        try { _northEastSectorExt.AutoBehaviour(); } catch { }
+                    }
+                }
             }
             if (_hidWestSector && _westSectorGo != null)
             {
                 _westSectorGo.SetActive(_westSectorWasActive);
                 _hidWestSector = false;
+                if (_westSectorGo.activeInHierarchy && _westSectorExt != null)
+                {
+                    if (_westSectorExt.CullingType == CullingState.Forced_off)
+                        _westSectorExt.CullingType = CullingState.Auto;
+                    if (_westSectorExt.CullingType == CullingState.Auto)
+                    {
+                        try { _westSectorExt.AutoBehaviour(); } catch { }
+                    }
+                }
             }
             if (_hidTerrainWest)
             {
@@ -1840,14 +1979,19 @@ namespace BluePrinceExpansion.World
             sb.Append("HouseColliderState=").Append(inst._houseColliderFsm != null ? (inst._houseColliderFsm.ActiveStateName ?? "?") : "Null").Append(';');
             AppendActive(sb, "TERRAIN", ExpansionSceneCache.GetTerrainRoot());
             AppendCuller(sb, "TerrainCuller", inst._terrainCuller);
+            AppendActive(sb, "DRIVE_SECTOR", inst._driveSectorGo);
             AppendCuller(sb, "DriveSectorExt", inst._driveSectorExt);
             sb.Append("DriveSectorEnvSet=").Append(inst._driveSectorEnvPart != null ? (inst._driveSectorEnvPart.IsSet ? "True" : "False") : "Null").Append(';');
             sb.Append("GP4cMesh=").Append(inst._eastGroundPanelProbeMf != null && inst._eastGroundPanelProbeMf.sharedMesh != null ? "Loaded" : "Null").Append(';');
             AppendCuller(sb, "SouthSectorExt", inst._southSectorExt);
             AppendCuller(sb, "EastSectorExt", inst._eastSectorExt);
+            AppendActive(sb, "THE_MANSION", inst._mansionRootGo);
             AppendActive(sb, "MansionStatic", inst._mansionStaticGo);
             AppendActive(sb, "MansionEntrance", inst._mansionEntranceGo);
             AppendActive(sb, "NonEntrance", inst._nonEntranceGo);
+            AppendActive(sb, "GRASS_EDGE", inst._grassEdgeGo);
+            AppendCuller(sb, "NorthEastSectorExt", inst._northEastSectorExt);
+            AppendCuller(sb, "WestSectorExt", inst._westSectorExt);
             AppendActive(sb, "ESideFacade", inst._eSideFacadeGo);
             AppendActive(sb, "ESideFacadeRank9", inst._eastFacadeRank9Go);
             AppendActive(sb, "ONLY_FROM_HOUSE", inst._onlyFromHouseGo);

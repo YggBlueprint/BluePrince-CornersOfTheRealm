@@ -16,13 +16,13 @@ namespace BluePrinceFramework.World
     {
         public static readonly MountHollyManorZone Instance = new MountHollyManorZone();
 
-        private static readonly string[] TerrainSectorPaths =
+        private static readonly string[] TerrainSectorRelPaths =
         {
-            "/TERRAIN/SOUTH SECTOR",
-            "/TERRAIN/EAST SECTOR",
-            "/TERRAIN/WEST SECTOR",
-            "/TERRAIN/_NORTH EAST SECTOR",
-            "/TERRAIN/DRIVE SECTOR"
+            "SOUTH SECTOR",
+            "EAST SECTOR",
+            "WEST SECTOR",
+            "_NORTH EAST SECTOR",
+            "DRIVE SECTOR"
         };
 
         private const string OutdoorLightsPath = "/DAY/Outdoor Lights";
@@ -145,20 +145,26 @@ namespace BluePrinceFramework.World
                     }
                 }
 
-                // 3. All 5 exterior terrain sector ExternalObjects
-                for (int i = 0; i < TerrainSectorPaths.Length; i++)
+                // 3. All 5 exterior terrain sector ExternalObjects (use Transform.Find under /TERRAIN so
+                //    temporarily-inactive sectors like WEST SECTOR at the Overlook are still snapshotted!)
+                if (terrainGo != null)
                 {
-                    var secGo = GameObject.Find(TerrainSectorPaths[i]);
-                    if (secGo == null) continue;
-                    Culler culler = secGo.GetComponent<ExternalObjects>() ?? secGo.GetComponent<Culler>();
-                    if (culler == null) continue;
-                    _savedSectorCullers.Add(new SavedCullerState
+                    Transform terrainTf = terrainGo.transform;
+                    for (int i = 0; i < TerrainSectorRelPaths.Length; i++)
                     {
-                        Component = culler,
-                        PrevState = culler.CullingType
-                    });
-                    culler.CullingType = CullingState.Forced_off;
-                    try { culler.TurnOff(); } catch { }
+                        var secTf = terrainTf.Find(TerrainSectorRelPaths[i]);
+                        if (secTf == null) continue;
+                        var secGo = secTf.gameObject;
+                        Culler culler = secGo.GetComponent<ExternalObjects>() ?? secGo.GetComponent<Culler>();
+                        if (culler == null) continue;
+                        _savedSectorCullers.Add(new SavedCullerState
+                        {
+                            Component = culler,
+                            PrevState = culler.CullingType
+                        });
+                        culler.CullingType = CullingState.Forced_off;
+                        try { culler.TurnOff(); } catch { }
+                    }
                 }
 
                 // 4. Outdoor Sun / Sky Directional Lights

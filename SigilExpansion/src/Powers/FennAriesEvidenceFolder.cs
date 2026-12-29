@@ -87,9 +87,11 @@ namespace BluePrinceExpansion
         private Transform _roomEnginesRoot;
         private PlayMakerArrayListProxy _outerRoomsPool;
         private PlayMakerFSM _outerRoomTileFsm;
+        private PlayMakerFSM _standaloneDoorCodeFsm;
         private Transform _standaloneCullingRoot;
         private Transform _pickupSpawnPoolsRoot;
         private float _nextOuterRefLookupTime;
+        private bool _standaloneNonOuterRerouted;
 
         private bool _draftUiActive;
         private bool _redrawHidden;
@@ -254,14 +256,15 @@ namespace BluePrinceExpansion
                 var pool = ExpansionSceneCache.GetRoomSpawnPools();
                 if (pool != null)
                 {
-                    float tx = 15f + _instance._retrievedRoomCol * 10f;
-                    float tz = 10f + _instance._retrievedRoomRank * 10f;
+                    GetManorGridOrigin(out float originX, out float originZ);
+                    float tx = originX + _instance._retrievedRoomCol * 10f;
+                    float tz = originZ + _instance._retrievedRoomRank * 10f;
                     for (int i = 0; i < pool.transform.childCount; i++)
                     {
                         var ch = pool.transform.GetChild(i);
                         if (ch == null || !ch.gameObject.activeInHierarchy) continue;
                         Vector3 pos = ch.position;
-                        if (Mathf.Abs(pos.x - tx) <= 2.5f && Mathf.Abs(pos.z - tz) <= 2.5f)
+                        if (Mathf.Abs(pos.x - tx) <= 2.5f && Mathf.Abs(pos.z - tz) <= 2.5f && pos.y > -4f)
                         {
                             _instance._retrievedRoomInstanceId = ch.GetInstanceID();
                             int actualWorldSteps = ((Mathf.RoundToInt(ch.eulerAngles.y / 90f) % 4) + 4) % 4;
@@ -458,6 +461,9 @@ namespace BluePrinceExpansion
                     validRotCount: validRotCount,
                     clearMaskState: true);
 
+                if (standalone && !IsOuterRoomEngine(engineGo, resolvedRoomName))
+                    SetStandaloneDoorAllowNonOuterSpawn(true);
+
                 // Ensure room engine is recognized by PLAN MANAGEMENT during spawn without leaking into pool
                 CleanupTempCenterTier1Injection();
                 bool isOrindianOnly = (engineGo.name ?? "").IndexOf("ORINDIAN", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -589,9 +595,11 @@ namespace BluePrinceExpansion
             _roomEnginesRoot = null;
             _outerRoomsPool = null;
             _outerRoomTileFsm = null;
+            _standaloneDoorCodeFsm = null;
             _standaloneCullingRoot = null;
             _pickupSpawnPoolsRoot = null;
             _nextOuterRefLookupTime = 0f;
+            _standaloneNonOuterRerouted = false;
         }
 
         private void ResetDailyState()
@@ -1264,11 +1272,11 @@ namespace BluePrinceExpansion
 
         private void EnsureOuterRoomReferences()
         {
-            if (_outerRoomsPool != null && _outerRoomTileFsm != null && _standaloneCullingRoot != null) return;
+            if (_outerRoomsPool != null && _outerRoomTileFsm != null && _standaloneCullingRoot != null && _standaloneDoorCodeFsm != null) return;
             if (Time.unscaledTime < _nextOuterRefLookupTime) return;
             _nextOuterRefLookupTime = Time.unscaledTime + 2.0f;
 
-            if (_outerRoomsPool == null || _standaloneCullingRoot == null)
+            if (_outerRoomsPool == null || _standaloneCullingRoot == null || _standaloneDoorCodeFsm == null)
             {
                 var standaloneRoot = GameObject.Find("/Standalone Rooms");
                 if (standaloneRoot != null)
@@ -1278,6 +1286,12 @@ namespace BluePrinceExpansion
                         var outerPoolT = standaloneRoot.transform.Find("Rustic Door/Rustic Door/Outer Draft Code/OUTER ROOMS");
                         if (outerPoolT != null)
                             _outerRoomsPool = outerPoolT.GetComponent<PlayMakerArrayListProxy>();
+                    }
+                    if (_standaloneDoorCodeFsm == null)
+                    {
+                        var doorCodeT = standaloneRoot.transform.Find("Rustic Door/Rustic Door/Standalone Door Code");
+                        if (doorCodeT != null)
+                            _standaloneDoorCodeFsm = doorCodeT.GetComponent<PlayMakerFSM>();
                     }
                     if (_standaloneCullingRoot == null)
                     {
@@ -1293,6 +1307,51 @@ namespace BluePrinceExpansion
                     : null;
                 if (outerTileT != null)
                     _outerRoomTileFsm = outerTileT.GetComponent<PlayMakerFSM>();
+            }
+        }
+
+        /// <summary>
+        /// Vanilla `Standalone Door Code` -> `State 5` only proceeds to `Cavern Room` -> `Monk Room`
+        /// when `berry pick == true` or `Blessing Name == "Monk"`, and otherwise falls back via event `"4"`
+        /// to `Tomb` (literally spawning the Tomb when Evidence Folder or Baron's Commission drafts any
+        /// non-Outer room like Oasis into the Outer Room!). Rerouting `State 5` event `"4"` -> `Cavern Room`
+        /// lets any non-Outer room spawn cleanly at `Standard Room Spwn` while all 8 vanilla Outer Rooms
+        /// continue branching directly out of `Which Room` untouched.
+        /// </summary>
+        private void SetStandaloneDoorAllowNonOuterSpawn(bool allow)
+        {
+            if (_standaloneNonOuterRerouted == allow && _standaloneDoorCodeFsm != null)
+                return;
+            try
+            {
+                if (_standaloneDoorCodeFsm == null)
+                {
+                    _nextOuterRefLookupTime = 0f;
+                    EnsureOuterRoomReferences();
+                }
+                var fsm = _standaloneDoorCodeFsm?.Fsm;
+                if (fsm == null) return;
+
+                var state5 = fsm.GetState("State 5");
+                var target = fsm.GetState(allow ? "Cavern Room" : "Tomb");
+                if (state5 == null || target == null) return;
+
+                var tr = state5.Transitions;
+                for (int i = 0; i < tr.Length; i++)
+                {
+                    if (tr[i] != null && string.Equals(tr[i].EventName, "4", StringComparison.Ordinal))
+                    {
+                        tr[i].ToState = target.Name;
+                        tr[i].ToFsmState = target;
+                        _standaloneNonOuterRerouted = allow;
+                        ExpansionCore.DebugInfo($"[FennAriesEvidenceFolder] Standalone Door Code State 5 '4' -> '{target.Name}'.");
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ExpansionCore.Log.Warning($"[FennAriesEvidenceFolder] SetStandaloneDoorAllowNonOuterSpawn({allow}) note: {ex.Message}");
             }
         }
 
@@ -2673,6 +2732,9 @@ namespace BluePrinceExpansion
                 validRotCount: validRotCount,
                 clearMaskState: true);
 
+            if (standalone && !IsOuterRoomEngine(_storedEngine, roomName))
+                SetStandaloneDoorAllowNonOuterSpawn(true);
+
             // CRITICAL: NEVER inject ORINDIAN_CASTLE_ONLY Blackprints into "CENTER - Tier 1" (prevents Main Estate pool leaks!)
             // Also track temporary CENTER - Tier 1 injection for edge-only / Outer rooms so we prune it back out once this draft completes!
             CleanupTempCenterTier1Injection();
@@ -2734,6 +2796,20 @@ namespace BluePrinceExpansion
         {
             if (!_exhibitedInCurrentDraft || _storedEngine == null) return false;
 
+            // For Standalone / Outer Room drafts, `PLAN MANAGEMENT`'s `Pick` int may remain stale from
+            // an earlier Manor draft; check the authoritative `OUTER ROOM` tile engine & `PLAN1 - ENGINE` first!
+            if (_pendingProducedStandalone)
+            {
+                EnsureOuterRoomReferences();
+                var outerEng = _outerRoomTileFsm?.FsmVariables.FindFsmGameObject("Room Engine")?.Value;
+                if (outerEng != null && outerEng.Pointer == _storedEngine.Pointer)
+                    return true;
+                var plan1Eng = _planManagementFsm?.FsmVariables.FindFsmGameObject("PLAN1 - ENGINE")?.Value;
+                if (plan1Eng != null && plan1Eng.Pointer == _storedEngine.Pointer)
+                    return true;
+                return false;
+            }
+
             if (_planManagementFsm != null)
             {
                 int pick = _planManagementFsm.FsmVariables.FindFsmInt("Pick")?.Value ?? 0;
@@ -2742,14 +2818,6 @@ namespace BluePrinceExpansion
                     return true;
                 if (pick == 1 || pick == 2)
                     return false;
-            }
-
-            if (_pendingProducedStandalone)
-            {
-                EnsureOuterRoomReferences();
-                var outerEng = _outerRoomTileFsm?.FsmVariables.FindFsmGameObject("Room Engine")?.Value;
-                if (outerEng != null && outerEng.Pointer == _storedEngine.Pointer)
-                    return true;
             }
 
             return false;
@@ -4177,6 +4245,9 @@ namespace BluePrinceExpansion
                 validRotCount: validRotCount,
                 clearMaskState: true);
 
+            if (standalone && !IsOuterRoomEngine(engineGo, resolvedRoomName))
+                SetStandaloneDoorAllowNonOuterSpawn(true);
+
             // CRITICAL: NEVER inject ORINDIAN_CASTLE_ONLY Blackprints into "CENTER - Tier 1" (prevents Main Estate pool leaks!)
             // Track temporary CENTER - Tier 1 injection for vanilla non-center rooms so we prune it back out once this draft completes.
             CleanupTempCenterTier1Injection();
@@ -4238,6 +4309,18 @@ namespace BluePrinceExpansion
             if (_instance == null || commissionedEngine == null) return false;
             _instance.EnsureReferences();
 
+            if (standalone)
+            {
+                _instance.EnsureOuterRoomReferences();
+                var outerEng = _instance._outerRoomTileFsm?.FsmVariables.FindFsmGameObject("Room Engine")?.Value;
+                if (outerEng != null && outerEng.Pointer == commissionedEngine.Pointer)
+                    return true;
+                var plan1Eng = _instance._planManagementFsm?.FsmVariables.FindFsmGameObject("PLAN1 - ENGINE")?.Value;
+                if (plan1Eng != null && plan1Eng.Pointer == commissionedEngine.Pointer)
+                    return true;
+                return false;
+            }
+
             if (_instance._planManagementFsm != null)
             {
                 int pick = _instance._planManagementFsm.FsmVariables.FindFsmInt("Pick")?.Value ?? 0;
@@ -4246,14 +4329,6 @@ namespace BluePrinceExpansion
                     return true;
                 if (pick >= 1 && pick <= 3 && pick != assignedSlot)
                     return false;
-            }
-
-            if (standalone)
-            {
-                _instance.EnsureOuterRoomReferences();
-                var outerEng = _instance._outerRoomTileFsm?.FsmVariables.FindFsmGameObject("Room Engine")?.Value;
-                if (outerEng != null && outerEng.Pointer == commissionedEngine.Pointer)
-                    return true;
             }
 
             return false;

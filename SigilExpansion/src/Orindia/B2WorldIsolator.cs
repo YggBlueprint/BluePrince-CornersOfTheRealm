@@ -21,14 +21,23 @@ namespace BluePrinceExpansion.Orindia
         private const string CliffFakeSwapRelPath = "SOUTH SECTOR/_CLIFF AREA/_CLIFF TO CULL/_GAMEPLAY/to bake POST elevator/Cliff CLIFF (fake swap)";
         private const string CliffRealRelPath = "SOUTH SECTOR/_CLIFF AREA/_CLIFF TO CULL/_GAMEPLAY/to bake POST elevator/Cliff CLIFF (real)";
         private const string ReplacementTopRelPath = "SOUTH SECTOR/_CLIFF AREA/_CLIFF TO CULL/_GAMEPLAY/to bake POST elevator/Replacement Top";
+        private const string TerrainMainColliderRelPath = "_COLLIDERS/THE Terrain Main COLLIDER";
+        private const string SouthSectorRelPath = "SOUTH SECTOR";
+        private const string OutdoorLightsPath = "/DAY/Outdoor Lights";
 
         // Exact vanilla Cliff Elevator Chess-level bottom target from level2 LEVER PlayMakerFSM (State 2 DotweenMoveTransformTo):
-        // Outer Cliff Elevator localPosition.y = 36.40 (worldPos.y = -17.4787 -> cab Floor Collider top Y = -24.606,
-        // flush with the Shaft Floor Collider flat floor quad at Y = -24.643; note Shaft Floor Collider mesh bounds.max.y
-        // is -20.0234 because the mesh also includes 4.6m-tall vertical shaft walls!).
+        // Outer Cliff Elevator canonical localPosition = (-112.7487, 36.40, 49.9117) at bottom, (-112.7487, 53.84, 49.9117) at top
+        // (worldPos.y = -17.4787 -> cab Floor Collider top Y = -24.606, flush with Shaft Floor Collider flat floor quad at Y = -24.643).
+        public const float CliffElevatorCanonicalLocalX = -112.7487f;
+        public const float CliffElevatorCanonicalLocalZ = 49.9117f;
         public const float CliffElevatorBottomLocalY = 36.40f;
         public const float CliffElevatorTopLocalY = 53.84f;
         public const float CliffElevatorChessDoor1OpenYaw = 100.0f;
+
+        // Exact vanilla /UNDERGROUND/Candle Room localPosition when docked to the Cliff Elevator shaft
+        // (matches LEVER FSM State 2 SetPosition & /UNDERGROUND/candle room target move -> worldPos (51, -9, 0)).
+        // Vanilla Doors Open Back Up 2 moves Candle Room back to Vector3.zero (worldPos (35, 0, 10)) when riding up.
+        private static readonly Vector3 CandleRoomElevatorDockedLocalPos = new Vector3(-16.0f, -9.0f, 10.0f);
 
         private static readonly string[] CliffElevatorDisabledMenuPaths =
         {
@@ -180,13 +189,16 @@ namespace BluePrinceExpansion.Orindia
                 }
                 catch { }
 
-                // Zero out any residual local offset on child containers, then snap outer cab to exact Chess localY (36.40)
+                // Zero out any residual local offset on child containers, then snap outer cab to exact canonical Chess pose
+                // (restoring canonical X/Z eliminates any ±4cm lateral drift from sudden-drop cabShudder).
                 if (actualElev != null) actualElev.localPosition = Vector3.zero;
                 if (cab != null) cab.localPosition = Vector3.zero;
                 if (outerElev != null)
                 {
-                    Vector3 lp = outerElev.localPosition;
-                    outerElev.localPosition = new Vector3(lp.x, CliffElevatorBottomLocalY, lp.z);
+                    outerElev.localPosition = new Vector3(
+                        CliffElevatorCanonicalLocalX,
+                        CliffElevatorBottomLocalY,
+                        CliffElevatorCanonicalLocalZ);
                 }
 
                 // Match vanilla Doors Open Back Up at the Chess puzzle level (Door1 swung open +100 deg, Door2 closed 0 deg)
@@ -243,12 +255,52 @@ namespace BluePrinceExpansion.Orindia
         }
 
         /// <summary>
-        /// Ensures Candle Room (Chess puzzle level), Gas Joint, and the Cliff Elevator cab hierarchy
-        /// are active and that Candle Room's EnvironmentPart meshes are loaded.
+        /// Prepares the exact vanilla Cliff Elevator bottom-landing state when ascending from B2 Orindian Ruins
+        /// into the Chess-level Cliff Elevator cab:
+        /// - Docks <c>/UNDERGROUND/Candle Room</c> at <c>(-16, -9, 10)</c> so <c>_CULLABLE - gas joint</c> connects
+        ///   flush to the open elevator door (even if the player entered B2 via Minecart Pass without riding down).
+        /// - Keeps <c>_CULLABLE - candle room</c> and <c>_STATIC/cullabe - PRECiPICE</c> INACTIVE (exact vanilla
+        ///   bottom-of-elevator state!). Walking into Gas Joint crosses <c>ON Box - coming from elevator</c> to
+        ///   activate The Precipice normally, while pulling the Cliff Elevator lever straight back up lets vanilla
+        ///   <c>Doors Open Back Up 2</c> move <c>Candle Room</c> back to <c>(0, 0, 0)</c> without dragging
+        ///   Precipice cliff meshes, waterfalls, or <c>D - Spot Light (1)</c> +9m upwards into the surface world!
         /// </summary>
-        public static void EnsureChessLevelAwake()
+        public static void EnsureChessElevatorLandingReady()
         {
-            var undergroundGo = GameObject.Find("/UNDERGROUND");
+            var terrainGo = ExpansionSceneCache.GetTerrainRoot() ?? GameObject.Find("/TERRAIN");
+            if (terrainGo != null)
+            {
+                // Ensure /TERRAIN and SOUTH SECTOR cullers are not stuck Forced_off (e.g. entered B2 from Inner Sanctum)
+                var terrainCuller = terrainGo.GetComponent<Culler>();
+                if (terrainCuller != null && terrainCuller.CullingType == CullingState.Forced_off)
+                {
+                    terrainCuller.CullingType = CullingState.Auto;
+                    try { terrainCuller.TurnOn(); terrainCuller.AutoBehaviour(); } catch { }
+                }
+                var southSec = terrainGo.transform.Find(SouthSectorRelPath);
+                if (southSec != null)
+                {
+                    Culler secCuller = southSec.GetComponent<ExternalObjects>() ?? southSec.GetComponent<Culler>();
+                    if (secCuller != null && secCuller.CullingType == CullingState.Forced_off)
+                    {
+                        secCuller.CullingType = CullingState.Auto;
+                        try { secCuller.TurnOn(); secCuller.AutoBehaviour(); } catch { }
+                    }
+                }
+
+                // Match vanilla Lever Turn - Gas ON (disabled while elevator is at bottom; re-enabled by Doors Open Back Up 2)
+                var mainCol = terrainGo.transform.Find(TerrainMainColliderRelPath);
+                if (mainCol != null && mainCol.gameObject.activeSelf)
+                    mainCol.gameObject.SetActive(false);
+            }
+
+            // Ensure Outdoor Lights are active at the elevator cab (vanilla OFF Box - leaving to elevator restores them
+            // before riding up; walking forward into Precipice crosses ON Box - coming from elevator to dim them).
+            var outdoorLights = GameObject.Find(OutdoorLightsPath);
+            if (outdoorLights != null && !outdoorLights.activeSelf)
+                outdoorLights.SetActive(true);
+
+            var undergroundGo = ExpansionSceneCache.GetUndergroundRoot() ?? GameObject.Find("/UNDERGROUND");
             if (undergroundGo != null)
             {
                 if (!undergroundGo.activeSelf) undergroundGo.SetActive(true);
@@ -256,6 +308,51 @@ namespace BluePrinceExpansion.Orindia
                 if (candleRoom != null)
                 {
                     ActivateWithParents(candleRoom);
+                    candleRoom.localPosition = CandleRoomElevatorDockedLocalPos;
+
+                    // CRITICAL: Keep _CULLABLE - candle room & cullabe - PRECiPICE INACTIVE while inside the Cliff Elevator!
+                    // Otherwise pulling the lever to ride straight up moves Candle Room +9m upward to (0,0,0) with
+                    // Precipice's duplicate cliff meshes & D - Spot Light (1) directional light still active on the surface!
+                    var candleCull = candleRoom.Find("_CULLABLE - candle room");
+                    if (candleCull != null)
+                    {
+                        var precipice = candleCull.Find("_STATIC/cullabe - PRECiPICE");
+                        if (precipice != null && precipice.gameObject.activeSelf)
+                            precipice.gameObject.SetActive(false);
+                        if (candleCull.gameObject.activeSelf)
+                            candleCull.gameObject.SetActive(false);
+                    }
+
+                    var gasJoint = candleRoom.Find("_CULLABLE - gas joint");
+                    if (gasJoint != null) ActivateWithParents(gasJoint);
+                }
+
+                DeactivatePrecipiceConflictingZones(undergroundGo.transform);
+            }
+
+            AlignCliffElevatorAtChessLevel(openDoorForChessLevel: true, syncLeverFsmToBottom: true);
+        }
+
+        /// <summary>
+        /// Ensures Candle Room (Chess puzzle level at canonical underground localPosition zero),
+        /// <c>_CULLABLE - candle room</c>, <c>_STATIC/cullabe - PRECiPICE</c>, Gas Joint, and the
+        /// Cliff Elevator cab hierarchy are active (used when warping directly into the Chess Room
+        /// via Orinda Minecart Pass, NOT when landing inside the Cliff Elevator cab).
+        /// </summary>
+        public static void EnsureChessLevelAwake()
+        {
+            var undergroundGo = ExpansionSceneCache.GetUndergroundRoot() ?? GameObject.Find("/UNDERGROUND");
+            if (undergroundGo != null)
+            {
+                if (!undergroundGo.activeSelf) undergroundGo.SetActive(true);
+                var candleRoom = undergroundGo.transform.Find("Candle Room");
+                if (candleRoom != null)
+                {
+                    ActivateWithParents(candleRoom);
+                    // Reset to canonical underground coordinates (35, 0, 10) in case an earlier Cliff Elevator
+                    // ride left Candle Room docked at (-16, -9, 10).
+                    candleRoom.localPosition = Vector3.zero;
+
                     var candleCull = candleRoom.Find("_CULLABLE - candle room");
                     if (candleCull != null)
                     {

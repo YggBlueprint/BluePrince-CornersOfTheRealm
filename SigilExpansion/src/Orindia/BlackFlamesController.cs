@@ -1565,6 +1565,13 @@ namespace BluePrinceExpansion.Orindia
                     RestoreFpcGravity();
                     if (_cinematicCc != null) _cinematicCc.enabled = true;
 
+                    // CRITICAL (under 100% opaque black curtain): restore the true vanilla FirstPersonCharacter
+                    // camera clearFlags/backgroundColor BEFORE EnterOrindianCastle -> MountHollyManorZone.EnterIsolation()
+                    // snapshots the camera! Otherwise MountHollyManorZone snapshots our temporary plunge solid-black
+                    // backgroundColor (0.008, 0.012, 0.022, 1.0) instead of vanilla (0.192, 0.302, 0.475, 0.020)
+                    // and permanently corrupts the camera color upon returning from B2.
+                    RestoreCameraClearForSnapshot();
+
                     // Isolate vanilla Manor/Terrain/Underground, activate B2, and warp player into cloned elevator cab facing North (0 deg)!
                     OrindianCastleGrid.EnterOrindianCastle(_cinematicReturnPos, keepFrozenUntilFade: false);
 
@@ -2034,6 +2041,18 @@ namespace BluePrinceExpansion.Orindia
                 _cinematicFpc.m_MoveDir = Vector3.zero;
             }
             _cinematicHasSavedGravity = false;
+        }
+
+        private void RestoreCameraClearForSnapshot()
+        {
+            if (!_cinematicHasSavedCamClear) return;
+            _cinematicHasSavedCamClear = false;
+            var mainCam = ExpansionSceneCache.GetFirstPersonCamera();
+            if (mainCam != null)
+            {
+                mainCam.clearFlags = _cinematicSavedCamClearFlags;
+                mainCam.backgroundColor = _cinematicSavedCamBgColor;
+            }
         }
 
         private void RestoreCameraClearIfAborted()

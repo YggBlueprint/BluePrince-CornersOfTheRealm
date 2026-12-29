@@ -42,10 +42,20 @@ namespace BluePrinceRooms
         private float _nextSlow;
         private IntPtr _gridPtr;
         private bool _stateSynced;
+        private bool _monkReconcileDone;
+        private float _monkReconcileDeadline;
         private bool _hoveringCustomInteractive;
         private int _appliedHoverCursor;
         private static PlayMakerFSM _globalManagerFsm;
         private static GameObject _nativeTextPopup;
+        private static PlayMakerFSM _nativePopupFsm;
+        private static TextMeshPro _nativePopupTmp;
+        private static Il2CppHutongGames.PlayMaker.Actions.Wait _nativePopupDelayWait;
+        private static float _nativePopupDefaultDelay = 2.0f;
+        private static bool _nativePopupOverrideActive;
+        private static string _nativePopupOverrideText;
+        private static float _nativePopupStartedAt;
+        private static float _nativePopupClearAt;
         private readonly HashSet<int> _placed = new HashSet<int>();
         private readonly HashSet<int> _entered = new HashSet<int>();
         private readonly HashSet<int> _grouped = new HashSet<int>();
@@ -134,8 +144,9 @@ namespace BluePrinceRooms
         {
             if (string.IsNullOrWhiteSpace(text)) return;
 
-            // Prefer Blue Prince's native /UI OVERLAY CAM/TEXT POP UP so font, placement, and timing match vanilla 100%.
-            if (TryShowNativeTextPopup(text))
+            // Prefer Blue Prince's native /UI OVERLAY CAM/TEXT POP UP so font and placement match vanilla 100%,
+            // while honoring longer custom durations (e.g., 10s Mora-Jai outcome clues) without early AnyKey dismissal.
+            if (TryShowNativeTextPopup(text, durationSeconds))
             {
                 _toastText = null;
                 return;
@@ -154,10 +165,106 @@ namespace BluePrinceRooms
             return _globalManagerFsm;
         }
 
-        private static bool TryShowNativeTextPopup(string text)
+        private static void RestoreNativePopupDelay()
+        {
+            if (_nativePopupDelayWait != null && _nativePopupDelayWait.time != null)
+            {
+                try { _nativePopupDelayWait.time.Value = _nativePopupDefaultDelay; }
+                catch { /* ignore destroyed FSM */ }
+            }
+            _nativePopupOverrideActive = false;
+            _nativePopupOverrideText = null;
+            _nativePopupStartedAt = 0f;
+            _nativePopupClearAt = 0f;
+        }
+
+        private static void ResetNativePopupCache()
+        {
+            RestoreNativePopupDelay();
+            _globalManagerFsm = null;
+            _nativeTextPopup = null;
+            _nativePopupFsm = null;
+            _nativePopupTmp = null;
+            _nativePopupDelayWait = null;
+            _nativePopupDefaultDelay = 2.0f;
+        }
+
+        private static void EnsureNativePopupDelayWait(PlayMakerFSM fsm)
+        {
+            if (_nativePopupDelayWait != null || fsm == null) return;
+            try
+            {
+                var delayState = fsm.Fsm?.GetState("4 second delay");
+                if (delayState == null) return;
+                try { delayState.LoadActions(); } catch { /* already loaded */ }
+                var actions = delayState.Actions;
+                if (actions == null) return;
+                for (int i = 0; i < actions.Length; i++)
+                {
+                    var w = actions[i]?.TryCast<Il2CppHutongGames.PlayMaker.Actions.Wait>();
+                    if (w != null && w.time != null)
+                    {
+                        _nativePopupDelayWait = w;
+                        _nativePopupDefaultDelay = w.time.Value > 0.05f ? w.time.Value : 2.0f;
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Core.Log.Warning($"[RoomRuntime] Failed resolving TEXT POP UP delay Wait action: {ex.Message}");
+            }
+        }
+
+        private static void TickNativePopupOverride()
+        {
+            if (!_nativePopupOverrideActive) return;
+            if (_nativeTextPopup == null || _nativePopupFsm == null || _nativePopupTmp == null)
+            {
+                RestoreNativePopupDelay();
+                return;
+            }
+
+            float now = Time.unscaledTime;
+            string curText = _nativePopupTmp.text;
+
+            // Yield immediately if another caller (e.g. locked door, Lab experiment) replaced the message.
+            if (!string.IsNullOrWhiteSpace(curText) &&
+                !string.Equals(curText, _nativePopupOverrideText, StringComparison.Ordinal))
+            {
+                RestoreNativePopupDelay();
+                return;
+            }
+
+            if (now >= _nativePopupClearAt)
+            {
+                string expected = _nativePopupOverrideText;
+                RestoreNativePopupDelay();
+                if (string.Equals(curText, expected, StringComparison.Ordinal))
+                {
+                    try { _nativePopupFsm.SendEvent("deactivate"); }
+                    catch { /* ignore */ }
+                }
+                return;
+            }
+
+            // If Wait action could not be resolved, prevent early clear until the requested duration elapses;
+            // otherwise respect an explicit external deactivate (e.g. permanent unlock cutscene).
+            if (string.IsNullOrWhiteSpace(curText) && now > _nativePopupStartedAt + 0.15f)
+            {
+                if (_nativePopupDelayWait == null)
+                    _nativePopupTmp.text = _nativePopupOverrideText;
+                else
+                    RestoreNativePopupDelay();
+            }
+        }
+
+        private static bool TryShowNativeTextPopup(string text, float durationSeconds)
         {
             try
             {
+                RestoreNativePopupDelay();
+
                 if (_nativeTextPopup == null)
                 {
                     var gmFsm = GetGlobalManagerFsm();
@@ -172,22 +279,42 @@ namespace BluePrinceRooms
                 }
                 if (_nativeTextPopup == null) return false;
 
-                var fsm = _nativeTextPopup.GetComponent<PlayMakerFSM>();
-                if (fsm == null) return false;
+                if (_nativePopupFsm == null)
+                    _nativePopupFsm = _nativeTextPopup.GetComponent<PlayMakerFSM>();
+                if (_nativePopupFsm == null) return false;
+
+                if (_nativePopupTmp == null)
+                    _nativePopupTmp = _nativeTextPopup.GetComponent<TextMeshPro>();
 
                 if (!_nativeTextPopup.activeSelf) _nativeTextPopup.SetActive(true);
 
-                var strVar = fsm.FsmVariables.FindFsmString("string");
+                // Vanilla TEXT POP UP runs State 2 (Wait 2.0s) -> "4 second delay" (Wait 2.0s) -> State 9 (AnyKey + Wait 4.0s).
+                // For callers requesting >4.0s, extend "4 second delay" so the text stays uninterruptible for the full duration,
+                // then restore the default 2.0s delay and clear cleanly once elapsed.
+                if (durationSeconds > 4.05f)
+                {
+                    EnsureNativePopupDelayWait(_nativePopupFsm);
+                    if (_nativePopupDelayWait != null && _nativePopupDelayWait.time != null)
+                        _nativePopupDelayWait.time.Value = Mathf.Max(_nativePopupDefaultDelay, durationSeconds - 2.0f);
+
+                    float now = Time.unscaledTime;
+                    _nativePopupOverrideActive = true;
+                    _nativePopupOverrideText = text;
+                    _nativePopupStartedAt = now;
+                    _nativePopupClearAt = now + durationSeconds;
+                }
+
+                var strVar = _nativePopupFsm.FsmVariables.FindFsmString("string");
                 if (strVar != null) strVar.Value = text;
 
-                var tmp = _nativeTextPopup.GetComponent<TextMeshPro>();
-                if (tmp != null) tmp.text = text;
+                if (_nativePopupTmp != null) _nativePopupTmp.text = text;
 
-                fsm.SendEvent("activate");
+                _nativePopupFsm.SendEvent("activate");
                 return true;
             }
             catch (Exception ex)
             {
+                RestoreNativePopupDelay();
                 Core.Log.Warning($"[RoomRuntime] Native TEXT POP UP failed, falling back to overlay: {ex.Message}");
                 return false;
             }
@@ -251,8 +378,9 @@ namespace BluePrinceRooms
                 _lastInstantiatedCount = -1;
                 _gridPtr = IntPtr.Zero;
                 _stateSynced = false;
-                _globalManagerFsm = null;
-                _nativeTextPopup = null;
+                _monkReconcileDone = false;
+                _monkReconcileDeadline = 0f;
+                ResetNativePopupCache();
                 RoomLootSpawner.Reset();
                 RoomRegistry.ResetDailySeeding();
                 RoomLogicApi.ResetStagedUnlocks();
@@ -266,14 +394,15 @@ namespace BluePrinceRooms
                 ClearCustomHoverCursor();
                 _gridPtr = gm.Pointer;
                 _stateSynced = false;
+                _monkReconcileDone = false;
+                _monkReconcileDeadline = Time.unscaledTime + 20f;
                 _lastInstantiatedCount = -1;
                 _placed.Clear();
                 _entered.Clear();
                 _grouped.Clear();
                 _doorsSynced.Clear();
                 _onceExecuted.Clear();
-                _globalManagerFsm = null;
-                _nativeTextPopup = null;
+                ResetNativePopupCache();
                 RoomLootSpawner.Reset();
                 RoomRegistry.ResetDailySeeding();
                 RoomLogicApi.ResetStagedUnlocks();
@@ -285,6 +414,8 @@ namespace BluePrinceRooms
             // is restoring rooms so Phase 1-spawned custom rooms never race Phase 3 MarkQuickLoadedRoom.
             if (BluePrinceFramework.Persistence.QuickSaveRuntimeGate.IsQuickLoadActive)
                 return;
+
+            TickNativePopupOverride();
 
             if (!_stateSynced && GameBridge.SaveSlot() > 0)
             {
@@ -304,6 +435,12 @@ namespace BluePrinceRooms
             {
                 _lastInstantiatedCount = curRoomCount;
                 _nextSlow = Time.time + 0.5f;
+
+                if (!_monkReconcileDone)
+                {
+                    if (RoomRegistry.TryReconcileMonkBlessingToday() || Time.unscaledTime > _monkReconcileDeadline)
+                        _monkReconcileDone = true;
+                }
 
                 var rooms = roomsList;
                 int roomCount = curRoomCount;

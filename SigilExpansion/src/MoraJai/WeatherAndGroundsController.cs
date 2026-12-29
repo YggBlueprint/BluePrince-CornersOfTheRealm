@@ -75,7 +75,9 @@ namespace BluePrinceExpansion
                 {
                     RoomName = "Shrine",
                     MemoText = "IN VERRAN TRADITION, A LARGE HOUSE IS BLESSED BY FORTY-SIX OFFERINGS.",
-                    LocalPos = new Vector3(-0.55f, 0.160f, -2.92f),
+                    // Rest flat on the raised stone tile platform (Floor Collider Y=-0.9691) in front of the
+                    // statue base (statch collider Z=[-4.04..-2.71]), clear of the statue lap and offering bowl.
+                    LocalPos = new Vector3(-0.62f, -0.958f, -2.35f),
                     LocalYaw = 22f
                 },
                 ["Schoolhouse"] = new OuterRoomBlueMemoSpec
@@ -191,11 +193,17 @@ namespace BluePrinceExpansion
 
         private readonly List<GameObject> _spawnedDailyProps = new List<GameObject>();
         private readonly List<SkyMoonInstance> _spawnedWeatherMoons = new List<SkyMoonInstance>();
-        private readonly List<Renderer> _disabledRiverRenderers = new List<Renderer>();
-        private readonly List<Collider> _disabledRiverColliders = new List<Collider>();
+        private readonly List<GameObject> _evaporatedWaterObjects = new List<GameObject>(4);
+        private readonly List<bool> _evaporatedWaterPrevActive = new List<bool>(4);
+        private readonly HashSet<int> _evaporatedWaterObjectIds = new HashSet<int>();
+        private readonly List<Renderer> _disabledRiverRenderers = new List<Renderer>(8);
+        private readonly HashSet<int> _disabledRiverRendererIds = new HashSet<int>();
+        private readonly List<Collider> _disabledRiverColliders = new List<Collider>(4);
+        private readonly HashSet<int> _disabledRiverColliderIds = new HashSet<int>();
         private readonly List<Collider> _disabledEastColliders = new List<Collider>();
         private readonly HashSet<int> _activatedCornerMemoRoomIds = new HashSet<int>();
         private readonly Transform[] _cornerTransformsScratch = new Transform[4];
+        private bool _westRiverScanned;
         private static WeatherAndGroundsController _instance;
 
         private readonly List<Transform> _standaloneSpwnAnchors = new List<Transform>(8);
@@ -327,14 +335,7 @@ namespace BluePrinceExpansion
             _spawnedDailyProps.Clear();
 
             DestroyWeatherMoons();
-
-            for (int i = 0; i < _disabledRiverRenderers.Count; i++)
-                if (_disabledRiverRenderers[i] != null) _disabledRiverRenderers[i].enabled = true;
-            _disabledRiverRenderers.Clear();
-
-            for (int i = 0; i < _disabledRiverColliders.Count; i++)
-                if (_disabledRiverColliders[i] != null) _disabledRiverColliders[i].enabled = true;
-            _disabledRiverColliders.Clear();
+            RestoreEvaporatedRiverObjects();
 
             _disabledEastColliders.Clear();
         }
@@ -371,13 +372,7 @@ namespace BluePrinceExpansion
             if (!IsWestRiverEvaporated) return;
             IsWestRiverEvaporated = false;
 
-            for (int i = 0; i < _disabledRiverRenderers.Count; i++)
-                if (_disabledRiverRenderers[i] != null) _disabledRiverRenderers[i].enabled = true;
-            _disabledRiverRenderers.Clear();
-
-            for (int i = 0; i < _disabledRiverColliders.Count; i++)
-                if (_disabledRiverColliders[i] != null) _disabledRiverColliders[i].enabled = true;
-            _disabledRiverColliders.Clear();
+            RestoreEvaporatedRiverObjects();
 
             if (_dryRiverbedRoot != null)
                 _dryRiverbedRoot.SetActive(false);
@@ -386,6 +381,51 @@ namespace BluePrinceExpansion
                 _verraTabletCollider.enabled = false;
             if (_verraGlintGo != null)
                 _verraGlintGo.SetActive(true);
+        }
+
+        private void RestoreEvaporatedRiverObjects()
+        {
+            var terrain = ExpansionSceneCache.GetTerrainRoot();
+            var terrainCuller = terrain != null ? terrain.GetComponent<Culler>() : null;
+            bool terrainForcedOff = terrainCuller != null && terrainCuller.CullingType == CullingState.Forced_off;
+
+            for (int i = 0; i < _evaporatedWaterObjects.Count; i++)
+            {
+                var go = _evaporatedWaterObjects[i];
+                if (go != null)
+                    go.SetActive(i < _evaporatedWaterPrevActive.Count ? _evaporatedWaterPrevActive[i] : true);
+            }
+            _evaporatedWaterObjects.Clear();
+            _evaporatedWaterPrevActive.Clear();
+            _evaporatedWaterObjectIds.Clear();
+
+            for (int i = 0; i < _disabledRiverRenderers.Count; i++)
+            {
+                var rend = _disabledRiverRenderers[i];
+                if (rend != null && !terrainForcedOff)
+                    rend.enabled = true;
+            }
+            _disabledRiverRenderers.Clear();
+            _disabledRiverRendererIds.Clear();
+
+            for (int i = 0; i < _disabledRiverColliders.Count; i++)
+            {
+                var col = _disabledRiverColliders[i];
+                if (col != null) col.enabled = true;
+            }
+            _disabledRiverColliders.Clear();
+            _disabledRiverColliderIds.Clear();
+            _westRiverScanned = false;
+
+            if (!terrainForcedOff && terrain != null)
+            {
+                var westSector = terrain.transform.Find("WEST SECTOR");
+                var westCuller = westSector != null ? westSector.GetComponent<ExternalObjects>() : null;
+                if (westCuller != null && westCuller.CullingType == CullingState.Auto)
+                {
+                    try { westCuller.AutoBehaviour(); } catch { }
+                }
+            }
         }
 
         /// <summary>
@@ -1067,9 +1107,9 @@ namespace BluePrinceExpansion
         private void ActivatePinkOutcome()
         {
             IsWestRiverEvaporated = true;
-            _nextRiverRetryTime = Time.unscaledTime + 2.5f;
-            TryEvaporateWestRiver();
+            _nextRiverRetryTime = Time.unscaledTime + 0.75f;
             EnsureDryRiverbedWalkable();
+            TryEvaporateWestRiver();
 
             // Ensure the carved Verra Turtleback Tablet is present and seated cleanly on the dry riverbed floor
             if (!_verraRiverTabletSpawned || _verraTabletGo == null)
@@ -1105,7 +1145,7 @@ namespace BluePrinceExpansion
                 // Wait until the West Sector river is actually streamed & active (never fall back to its empty origin pivot at X=31!)
                 Renderer riverRend = riverTf != null ? riverTf.GetComponentInChildren<Renderer>(true) : null;
                 bool riverActive = riverRend != null && riverRend.gameObject.activeInHierarchy && riverRend.bounds.size.sqrMagnitude > 1.0f;
-                if (!riverActive && !forceFallback)
+                if (!riverActive && !forceFallback && !IsWestRiverEvaporated)
                     return;
 
                 // Verified live West Path River trough centerline (X=[-15.10..-13.49], floor Y=-3.62..-3.70 at Z=8.35)
@@ -1341,32 +1381,34 @@ namespace BluePrinceExpansion
             Transform riverAnchor = null;
             var terrain = ExpansionSceneCache.GetTerrainRoot();
             Transform westSector = terrain != null ? terrain.transform.Find("WEST SECTOR") : null;
+            if (westSector == null) return null;
 
-            // 1. Disable the exact verified water meshes (NEVER match GameObject.name substrings like "Water" or "River"
-            //    which previously disabled _Combined Mesh [WATER - CAST RECIEVE] wooden bridge, rock clusters, and grass!)
-            Transform exactRiver = westSector != null
-                ? westSector.Find("_SOUTH RIVER/BRIDGE PATH/_NONSTATIC/River")
-                : GameObject.Find("/TERRAIN/WEST SECTOR/_SOUTH RIVER/BRIDGE PATH/_NONSTATIC/River")?.transform;
+            // 1. Suppress the exact verified water GameObjects via SetActive(false) + Renderer.enabled = false.
+            //    Using SetActive(false) is critical because vanilla /TERRAIN (Culler) and /TERRAIN/WEST SECTOR
+            //    (ExternalObjects : Culler) disable Renderer.enabled while the player is indoors and unconditionally
+            //    re-enable Renderer.enabled on all cached _childRenderers when the player walks back outside!
+            //    NEVER match GameObject.name substrings like "Water" or "River" (which hits bridges/rocks/grass).
+            Transform exactRiver = westSector.Find("_SOUTH RIVER/BRIDGE PATH/_NONSTATIC/River");
             if (exactRiver != null)
             {
                 riverAnchor = exactRiver;
+                TrackAndSuppressWaterObject(exactRiver);
                 DisableWaterSubtree(exactRiver);
             }
 
-            Transform exactWaterfall = westSector != null
-                ? westSector.Find("_SOUTH RIVER/FAR WEST/Waterfall - Far")
-                : GameObject.Find("/TERRAIN/WEST SECTOR/_SOUTH RIVER/FAR WEST/Waterfall - Far")?.transform;
+            Transform exactWaterfall = westSector.Find("_SOUTH RIVER/FAR WEST/Waterfall - Far");
             if (exactWaterfall != null)
             {
                 if (riverAnchor == null) riverAnchor = exactWaterfall;
+                // Suppress leaf water mesh & particle root directly (leaving sibling LL - West Cliff Spotliht intact)
+                TrackAndSuppressWaterObject(exactWaterfall.Find("Waterfall - Mesh"));
+                TrackAndSuppressWaterObject(exactWaterfall.Find("Waterfall Particles"));
                 DisableWaterSubtree(exactWaterfall);
             }
 
-            if (westSector == null) return riverAnchor;
-
             // 2. Catch any additional genuine water/waterfall shader renderers under _SOUTH RIVER / _NORTH RIVER
-            //    strictly by material/shader name (FX_Waterfall / FX/Waterfall), leaving all bridges, rocks, grass,
-            //    and non-water colliders (such as BarrierReef Collider) untouched!
+            //    strictly by material/shader name (FX_Waterfall / FX/Waterfall), tracking them unconditionally
+            //    even when currently culled off indoors (rend.enabled == false), while leaving bridges/rocks/grass untouched!
             Transform[] riverRoots =
             {
                 westSector.Find("_SOUTH RIVER"),
@@ -1383,13 +1425,73 @@ namespace BluePrinceExpansion
                 for (int r = 0; r < renderers.Length; r++)
                 {
                     var rend = renderers[r];
-                    if (rend == null || !rend.enabled) continue;
+                    if (rend == null) continue;
                     if (!IsWaterMaterialRenderer(rend)) continue;
-                    rend.enabled = false;
-                    _disabledRiverRenderers.Add(rend);
+                    TrackAndDisableRenderer(rend);
                 }
             }
+
+            _westRiverScanned = exactRiver != null;
             return riverAnchor;
+        }
+
+        private void TrackAndSuppressWaterObject(Transform tf)
+        {
+            if (tf == null) return;
+            var go = tf.gameObject;
+            if (go == null) return;
+
+            int id = go.GetInstanceID();
+            if (_evaporatedWaterObjectIds.Add(id))
+            {
+                _evaporatedWaterObjects.Add(go);
+                _evaporatedWaterPrevActive.Add(go.activeSelf);
+            }
+
+            if (go.activeSelf)
+                go.SetActive(false);
+        }
+
+        private void TrackAndDisableRenderer(Renderer rend)
+        {
+            if (rend == null) return;
+            int id = rend.GetInstanceID();
+            if (_disabledRiverRendererIds.Add(id))
+                _disabledRiverRenderers.Add(rend);
+            if (rend.enabled)
+                rend.enabled = false;
+        }
+
+        private void TrackAndDisableCollider(Collider col)
+        {
+            if (col == null) return;
+            int id = col.GetInstanceID();
+            if (_disabledRiverColliderIds.Add(id))
+                _disabledRiverColliders.Add(col);
+            if (col.enabled)
+                col.enabled = false;
+        }
+
+        private void EnforceWestRiverEvaporated()
+        {
+            for (int i = 0; i < _evaporatedWaterObjects.Count; i++)
+            {
+                var go = _evaporatedWaterObjects[i];
+                if (go != null && go.activeSelf)
+                    go.SetActive(false);
+            }
+            for (int i = 0; i < _disabledRiverRenderers.Count; i++)
+            {
+                var rend = _disabledRiverRenderers[i];
+                if (rend != null && rend.enabled)
+                    rend.enabled = false;
+            }
+            for (int i = 0; i < _disabledRiverColliders.Count; i++)
+            {
+                var col = _disabledRiverColliders[i];
+                if (col != null && col.enabled)
+                    col.enabled = false;
+            }
         }
 
         private static bool IsWaterMaterialRenderer(Renderer rend)
@@ -1417,22 +1519,11 @@ namespace BluePrinceExpansion
         {
             var rs = root.GetComponentsInChildren<Renderer>(true);
             for (int i = 0; i < rs.Length; i++)
-            {
-                if (rs[i] != null && rs[i].enabled)
-                {
-                    rs[i].enabled = false;
-                    _disabledRiverRenderers.Add(rs[i]);
-                }
-            }
+                TrackAndDisableRenderer(rs[i]);
+
             var cs = root.GetComponentsInChildren<Collider>(true);
             for (int i = 0; i < cs.Length; i++)
-            {
-                if (cs[i] != null && cs[i].enabled)
-                {
-                    cs[i].enabled = false;
-                    _disabledRiverColliders.Add(cs[i]);
-                }
-            }
+                TrackAndDisableCollider(cs[i]);
         }
 
         /// <summary>
@@ -1448,7 +1539,12 @@ namespace BluePrinceExpansion
         /// </summary>
         private void EnsureDryRiverbedWalkable()
         {
-            if (_dryRiverbedRoot != null) return;
+            if (_dryRiverbedRoot != null)
+            {
+                if (!_dryRiverbedRoot.activeSelf)
+                    _dryRiverbedRoot.SetActive(true);
+                return;
+            }
             var terrain = ExpansionSceneCache.GetTerrainRoot();
             if (terrain == null) return;
 
@@ -1705,23 +1801,30 @@ namespace BluePrinceExpansion
 
                 UpdateVerraRiverGlint();
 
-                // Streaming-safe Pink river evaporation & walkable riverbed build: retry if player walks toward West Sector after Pink activated indoors
-                if (IsWestRiverEvaporated && (_disabledRiverRenderers.Count == 0 || _dryRiverbedRoot == null) && Time.unscaledTime >= _nextRiverRetryTime)
+                // Streaming-safe Pink river evaporation & walkable riverbed build:
+                // Continuously enforce suppression against vanilla Culler / ExternalObjects / CULL GRID re-activation
+                // (zero-alloc O(k) check over cached water targets) and build walkable riverbed once West Sector streams in.
+                if (IsWestRiverEvaporated && Time.unscaledTime >= _nextRiverRetryTime)
                 {
-                    var p = ExpansionSceneCache.GetPlayerTransform();
-                    if (p != null && p.position.x < 18f)
-                    {
-                        _nextRiverRetryTime = Time.unscaledTime + 2.5f;
-                        if (_disabledRiverRenderers.Count == 0)
-                            TryEvaporateWestRiver();
-                        if (_dryRiverbedRoot == null)
-                            EnsureDryRiverbedWalkable();
-                        if (_dryRiverbedRoot != null && !_verraTabletSeatedOnDryBed)
-                            SeatVerraTabletOnDryRiverbed();
-                    }
+                    _nextRiverRetryTime = Time.unscaledTime + 0.75f;
+                    if (!_westRiverScanned)
+                        TryEvaporateWestRiver();
                     else
+                        EnforceWestRiverEvaporated();
+
+                    if (_dryRiverbedRoot == null || !_dryRiverbedRoot.activeSelf)
                     {
-                        _nextRiverRetryTime = Time.unscaledTime + 1.5f;
+                        var p = ExpansionSceneCache.GetPlayerTransform();
+                        if (p != null && p.position.x < 18f)
+                        {
+                            EnsureDryRiverbedWalkable();
+                            if (_dryRiverbedRoot != null && !_verraTabletSeatedOnDryBed)
+                                SeatVerraTabletOnDryRiverbed();
+                        }
+                    }
+                    else if (!_verraTabletSeatedOnDryBed)
+                    {
+                        SeatVerraTabletOnDryRiverbed();
                     }
                 }
             }

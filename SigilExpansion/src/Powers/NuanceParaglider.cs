@@ -459,7 +459,7 @@ namespace BluePrinceExpansion.Powers
             _lockedPlayer = player;
             _lockedCc = player.GetComponent<CharacterController>();
             _lockedFpc = player.GetComponent<FirstPersonController>();
-            _lockedCam = Camera.main;
+            _lockedCam = BluePrinceFramework.Scene.GameSceneCache.GetPlayerCamera() ?? Camera.main;
 
             _startPlayerPos = player.transform.position;
             _lockedPlayerRot = player.transform.rotation;

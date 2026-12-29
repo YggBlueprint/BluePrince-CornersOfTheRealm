@@ -28,7 +28,10 @@ namespace BluePrinceExpansion.Rooms
     ///            onto a random unoccupied 5x9 estate slot with its single doorway guaranteed to face an
     ///            unoccupied in-bounds tile (never off an estate edge, never into an already-present room)
     ///            and equipped with a fully functional drafting door, updates THE GRID / Map Tile, and
-    ///            warps the player to the new Oasis before fading in.
+    ///            warps the player to the new Oasis before fading in. If every remaining empty slot is
+    ///            completely surrounded by already-drafted rooms/edges, falls back to an empty slot whose
+    ///            doorway lines up with an open doorway on an adjacent drafted room (opening that adjacent
+    ///            door cleanly without creating a drafting door into the existing room).
     ///          - If 2+ Oases are in the estate: maintains a persistent deterministic cycle across all
     ///            drafted Oases (e.g. 1 -> 2 -> 3 -> 1; drafting a 4th updates to 1 -> 2 -> 3 -> 4 -> 1)
     ///            and warps the player to the next Oasis in the cycle before fading in.
@@ -74,6 +77,16 @@ namespace BluePrinceExpansion.Rooms
         private static readonly string[] DirectionKeys = { "NORTH", "EAST", "SOUTH", "WEST" };
         private static readonly int[] DirDCol = { 0, 1, 0, -1 }; // 0=N, 1=E, 2=S, 3=W
         private static readonly int[] DirDRank = { 1, 0, -1, 0 };
+        private static readonly Vector3[] PhysLocalDirs =
+        {
+            new Vector3(0f, 0f, -1f), // 0: Corridor WallNorth (-Z)
+            new Vector3(-1f, 0f, 0f), // 1: Corridor WallEast  (-X)
+            new Vector3(0f, 0f,  1f), // 2: Corridor WallSouth (+Z)
+            new Vector3( 1f, 0f, 0f), // 3: Corridor WallWest  (+X)
+        };
+#if DEBUG
+        private static bool _debugForceFallbackOnly;
+#endif
 
         // Dive animation timings
         private const float ApproachDuration = 0.72f;
@@ -798,49 +811,86 @@ namespace BluePrinceExpansion.Rooms
                 // 1. Build authoritative 5x9 occupancy grid
                 bool[,] occupied = BuildManorOccupancyGrid();
 
-                // 2. Collect all empty slots (col, rank) that have at least one valid functional door direction:
+                // 2. Primary pass: collect all empty slots (col, rank) that have at least one valid
+                //    functional drafting-door direction:
                 //    - Slot itself is empty (not already drafted, not Entrance Hall C1, not Antechamber C9)
                 //    - Door faces an in-bounds neighbor tile (NOT off an estate edge)
                 //    - Neighbor tile is ALSO empty (NOT toward any already-present room)
                 var validSlots = new List<(int col, int rank, List<int> dirs)>(40);
-                for (int rank = 0; rank < 9; rank++)
+#if DEBUG
+                bool skipPrimary = _debugForceFallbackOnly;
+#else
+                const bool skipPrimary = false;
+#endif
+                if (!skipPrimary)
                 {
-                    for (int col = 0; col < 5; col++)
+                    for (int rank = 0; rank < 9; rank++)
                     {
-                        if (occupied[col, rank]) continue;
-
-                        int tileIdx = rank * 5 + col + 1;
-                        Transform tileTf = _theGridGo.transform.Find($"Tile {tileIdx}");
-                        if (tileTf == null) continue;
-
-                        var dirs = new List<int>(4);
-                        for (int dir = 0; dir < 4; dir++)
+                        for (int col = 0; col < 5; col++)
                         {
-                            int nCol = col + DirDCol[dir];
-                            int nRank = rank + DirDRank[dir];
-                            if (nCol < 0 || nCol >= 5 || nRank < 0 || nRank >= 9) continue; // edge safeguard
-                            if (occupied[nCol, nRank]) continue;                             // already-present room safeguard
-                            dirs.Add(dir);
-                        }
+                            if (occupied[col, rank]) continue;
 
-                        if (dirs.Count > 0)
-                            validSlots.Add((col, rank, dirs));
+                            int tileIdx = rank * 5 + col + 1;
+                            Transform tileTf = _theGridGo.transform.Find($"Tile {tileIdx}");
+                            if (tileTf == null) continue;
+
+                            var dirs = new List<int>(4);
+                            for (int dir = 0; dir < 4; dir++)
+                            {
+                                int nCol = col + DirDCol[dir];
+                                int nRank = rank + DirDRank[dir];
+                                if (nCol < 0 || nCol >= 5 || nRank < 0 || nRank >= 9) continue; // edge safeguard
+                                if (occupied[nCol, nRank]) continue;                             // already-present room safeguard
+                                dirs.Add(dir);
+                            }
+
+                            if (dirs.Count > 0)
+                                validSlots.Add((col, rank, dirs));
+                        }
                     }
                 }
 
-                if (validSlots.Count == 0)
+                if (validSlots.Count > 0)
+                {
+                    // Pick uniformly at random among valid empty slots, then uniformly among its valid door directions
+                    var chosen = validSlots[UnityEngine.Random.Range(0, validSlots.Count)];
+                    int doorWorldDir = chosen.dirs[UnityEngine.Random.Range(0, chosen.dirs.Count)];
+
+                    return SpawnAndRegisterOasisAt(
+                        template,
+                        engineFsm,
+                        chosen.col,
+                        chosen.rank,
+                        doorWorldDir,
+                        connectToExistingRoom: false,
+                        adjacentDoorTf: null);
+                }
+
+                // 3. Fallback pass: empty spots still exist, but every empty spot is surrounded by
+                //    already-drafted rooms/edges. Allow empty slots whose Oasis doorway lines up with
+                //    an open doorway on an adjacent already-drafted room (opening that doorway cleanly
+                //    and never creating a drafting door into an existing room).
+                Transform[,] roomGrid = BuildManorRoomGrid();
+                var fallbackSlots = CollectExistingDoorwayFallbackSlots(occupied, roomGrid);
+                if (fallbackSlots.Count == 0)
                     return null;
 
-                // Pick uniformly at random among valid empty slots, then uniformly among its valid door directions
-                var chosen = validSlots[UnityEngine.Random.Range(0, validSlots.Count)];
-                int doorWorldDir = chosen.dirs[UnityEngine.Random.Range(0, chosen.dirs.Count)];
+                var chosenFallback = fallbackSlots[UnityEngine.Random.Range(0, fallbackSlots.Count)];
+                var chosenDir = chosenFallback.dirs[UnityEngine.Random.Range(0, chosenFallback.dirs.Count)];
+
+                ExpansionCore.DebugInfo(
+                    $"[OasisLogic] No empty-to-empty Oasis slot available; using open-doorway fallback at " +
+                    $"{(char)('A' + chosenFallback.col)}{chosenFallback.rank + 1} dir={chosenDir.dir} " +
+                    $"(adjDoor='{(chosenDir.doorTf != null ? chosenDir.doorTf.name : "open-arch")}').");
 
                 return SpawnAndRegisterOasisAt(
                     template,
                     engineFsm,
-                    chosen.col,
-                    chosen.rank,
-                    doorWorldDir);
+                    chosenFallback.col,
+                    chosenFallback.rank,
+                    chosenDir.dir,
+                    connectToExistingRoom: true,
+                    adjacentDoorTf: chosenDir.doorTf);
             }
             catch (Exception ex)
             {
@@ -849,12 +899,278 @@ namespace BluePrinceExpansion.Rooms
             }
         }
 
+        private List<(int col, int rank, List<(int dir, Transform doorTf)> dirs)> CollectExistingDoorwayFallbackSlots(
+            bool[,] occupied,
+            Transform[,] roomGrid)
+        {
+            var fallbackSlots = new List<(int col, int rank, List<(int dir, Transform doorTf)> dirs)>(16);
+            if (_theGridGo == null) return fallbackSlots;
+
+            for (int rank = 0; rank < 9; rank++)
+            {
+                for (int col = 0; col < 5; col++)
+                {
+                    if (occupied[col, rank]) continue;
+
+                    int tileIdx = rank * 5 + col + 1;
+                    Transform tileTf = _theGridGo.transform.Find($"Tile {tileIdx}");
+                    if (tileTf == null) continue;
+
+                    var dirs = new List<(int dir, Transform doorTf)>(4);
+                    for (int dir = 0; dir < 4; dir++)
+                    {
+                        int nCol = col + DirDCol[dir];
+                        int nRank = rank + DirDRank[dir];
+                        if (nCol < 0 || nCol >= 5 || nRank < 0 || nRank >= 9) continue;
+                        if (!occupied[nCol, nRank]) continue;
+
+                        Transform neighborRoom = roomGrid[nCol, nRank];
+                        int neighborFacingDir = (dir + 2) % 4;
+                        if (HasOpenDoorwayFacing(neighborRoom, nCol, nRank, neighborFacingDir, out Transform matchingDoorTf))
+                        {
+                            dirs.Add((dir, matchingDoorTf));
+                        }
+                    }
+
+                    if (dirs.Count > 0)
+                        fallbackSlots.Add((col, rank, dirs));
+                }
+            }
+
+            return fallbackSlots;
+        }
+
+        private Transform[,] BuildManorRoomGrid()
+        {
+            var rooms = new Transform[5, 9];
+            var entrance = ExpansionSceneCache.GetEntranceHall();
+            if (entrance != null)
+                rooms[2, 0] = entrance.transform;
+
+            GetManorGridOrigin(out float originX, out float originZ);
+
+            void RegisterRoom(Transform t)
+            {
+                if (t == null || !t.gameObject.activeInHierarchy) return;
+                Vector3 p = t.position;
+                if (p.y < -4.0f) return;
+                if (IsOuterRoomOasis(t)) return;
+
+                float gx = (p.x - originX) / 10f;
+                float gz = (p.z - originZ) / 10f;
+                int c = Mathf.RoundToInt(gx);
+                int r = Mathf.RoundToInt(gz);
+                if (c >= 0 && c < 5 && r >= 0 && r < 9 &&
+                    Mathf.Abs(gx - c) <= 0.35f && Mathf.Abs(gz - r) <= 0.35f)
+                {
+                    if (rooms[c, r] == null)
+                        rooms[c, r] = t;
+                }
+            }
+
+            var pool = ExpansionSceneCache.GetRoomSpawnPools();
+            if (pool != null)
+            {
+                Transform pt = pool.transform;
+                for (int i = 0; i < pt.childCount; i++)
+                    RegisterRoom(pt.GetChild(i));
+            }
+
+            var gm = GridManager.Instance;
+            if (gm != null && gm.InstantiatedRoomList != null)
+            {
+                var list = gm.InstantiatedRoomList;
+                for (int i = 0; i < list.Count; i++)
+                    if (list[i] != null) RegisterRoom(list[i].transform);
+            }
+
+            return rooms;
+        }
+
+        private static int WorldSideFromHorizontalDelta(Vector3 delta)
+        {
+            // 0 = North (+Z), 1 = East (+X), 2 = South (-Z), 3 = West (-X)
+            if (Mathf.Abs(delta.z) >= Mathf.Abs(delta.x))
+                return delta.z >= 0f ? 0 : 2;
+            return delta.x >= 0f ? 1 : 3;
+        }
+
+        private static bool IsGreenhouseBrickWallBroken()
+        {
+            var gpm = ExpansionSceneCache.GetPersistentFsm();
+            if (gpm == null || gpm.FsmVariables == null) return false;
+            var v = gpm.FsmVariables.FindFsmBool("BrickWall-GreenHouse")
+                 ?? gpm.FsmVariables.FindFsmBool("BrickWall-Greenhouse");
+            return v != null && v.Value;
+        }
+
+        private static bool HasOpenDoorwayFacing(
+            Transform neighborRoom,
+            int nCol,
+            int nRank,
+            int neighborFacingDir,
+            out Transform matchingDoorTf)
+        {
+            matchingDoorTf = null;
+            if (neighborRoom == null || !neighborRoom.gameObject.activeInHierarchy)
+                return false;
+
+            // Never connect fallback Oasis to Antechamber (C9): its sliding doors are puzzle-gated.
+            if (nCol == 2 && nRank == 8)
+                return false;
+
+            Vector3 roomCenter = neighborRoom.position;
+
+            // 1. Reject if the neighbor room has an active DeadEnd marker on neighborFacingDir
+            //    (solid wall or metadata-only side like The Foundation's elevator back wall).
+            Transform deadEndsTf = FennAriesWindowTape.FindGameplayChild(neighborRoom, "DeadEnds");
+            if (deadEndsTf != null)
+            {
+                for (int i = 0; i < deadEndsTf.childCount; i++)
+                {
+                    var de = deadEndsTf.GetChild(i);
+                    if (de == null || !de.gameObject.activeInHierarchy) continue;
+                    Vector3 delta = de.position - roomCenter;
+                    delta.y = 0f;
+                    float major = Mathf.Max(Mathf.Abs(delta.x), Mathf.Abs(delta.z));
+                    float minor = Mathf.Min(Mathf.Abs(delta.x), Mathf.Abs(delta.z));
+                    if (major >= 3.2f && major <= 5.6f && minor <= 1.2f &&
+                        WorldSideFromHorizontalDelta(delta) == neighborFacingDir)
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            // 2. Check active cardinal door objects under _GAMEPLAY/_DOORS (plus WindowSwap/_GAMEPLAY/_DOORS
+            //    and Corarica's synthesized CotR_PreservedEntryDoor child).
+            bool sawInactiveDoorOnSide = false;
+
+            bool TryInspectDoorCandidate(Transform d, out Transform acceptedDoor, out bool rejectedByBrickWall)
+            {
+                acceptedDoor = null;
+                rejectedByBrickWall = false;
+                if (d == null) return false;
+
+                string dn = d.name ?? "";
+                if (dn.IndexOf("Door", StringComparison.OrdinalIgnoreCase) < 0) return false;
+                if (dn.IndexOf("Blocker", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    dn.IndexOf("DeadEnd", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    dn.IndexOf("Garage", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    dn.IndexOf("Facade", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    dn.IndexOf("antedoor", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return false;
+
+                Vector3 delta = d.position - roomCenter;
+                delta.y = 0f;
+                float major = Mathf.Max(Mathf.Abs(delta.x), Mathf.Abs(delta.z));
+                float minor = Mathf.Min(Mathf.Abs(delta.x), Mathf.Abs(delta.z));
+                if (major < 3.2f || major > 5.6f || minor > 1.2f) return false;
+                if (WorldSideFromHorizontalDelta(delta) != neighborFacingDir) return false;
+
+                if (!d.gameObject.activeInHierarchy)
+                {
+                    // Ignore bare inactive entry-threshold stubs on Corridor-based rooms; only flag real doors.
+                    if (d.Find("Door Code") != null)
+                        sawInactiveDoorOnSide = true;
+                    return false;
+                }
+
+                // Greenhouse's bricked-up doorway is solid until broken.
+                if ((dn.IndexOf("Greenhouse", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     d.CompareTag("GreenHouseDoor")) &&
+                    !IsGreenhouseBrickWallBroken())
+                {
+                    rejectedByBrickWall = true;
+                    return false;
+                }
+
+                acceptedDoor = d;
+                return true;
+            }
+
+            Transform[] doorContainers =
+            {
+                FennAriesWindowTape.FindGameplayChild(neighborRoom, "_DOORS"),
+                neighborRoom.Find("_CULLABLE/_NON STATIC/WindowSwap/_GAMEPLAY/_DOORS")
+            };
+
+            for (int c = 0; c < doorContainers.Length; c++)
+            {
+                Transform container = doorContainers[c];
+                if (container == null) continue;
+                for (int i = 0; i < container.childCount; i++)
+                {
+                    if (TryInspectDoorCandidate(container.GetChild(i), out var found, out bool bricked))
+                    {
+                        matchingDoorTf = found;
+                        return true;
+                    }
+                    if (bricked) return false;
+                }
+            }
+
+            Transform preservedEntry = neighborRoom.Find("CotR_PreservedEntryDoor");
+            if (TryInspectDoorCandidate(preservedEntry, out var preservedFound, out bool preservedBricked))
+            {
+                matchingDoorTf = preservedFound;
+                return true;
+            }
+            if (preservedBricked) return false;
+
+            if (sawInactiveDoorOnSide)
+                return false;
+
+            // 3. Fallback for rooms with an open doorway arch that lacks a Door child on this side
+            //    (e.g. an entry archway with no active DeadEnd marker or DeadEnd1 blocker).
+            var roomComp = neighborRoom.GetComponent<Room>() ?? neighborRoom.GetComponentInChildren<Room>(true);
+            if (roomComp != null)
+            {
+                int metaOffset = FennAriesWindowTape.DetectRoomMetaLocalOffset(neighborRoom);
+                WallType[] wt = { roomComp.WallNorth, roomComp.WallEast, roomComp.WallSouth, roomComp.WallWest };
+                for (int i = 0; i < 4; i++)
+                {
+                    if (wt[i] != WallType.Door) continue;
+                    int phys = (i + metaOffset) & 3;
+                    Vector3 worldDir = neighborRoom.TransformDirection(PhysLocalDirs[phys]);
+                    worldDir.y = 0f;
+                    if (worldDir.sqrMagnitude < 0.01f) continue;
+                    if (WorldSideFromHorizontalDelta(worldDir) != neighborFacingDir) continue;
+
+                    // Verify no external DeadEnd1 wall blocker sits on this boundary
+                    Vector3 boundaryCenter = roomCenter + new Vector3(DirDCol[neighborFacingDir] * 4.85f, 1.35f, DirDRank[neighborFacingDir] * 4.85f);
+                    var hits = Physics.OverlapBox(boundaryCenter, new Vector3(0.75f, 1.1f, 0.75f), Quaternion.identity, ~0, QueryTriggerInteraction.Collide);
+                    if (hits != null)
+                    {
+                        for (int h = 0; h < hits.Length; h++)
+                        {
+                            var hitCol = hits[h];
+                            if (hitCol == null) continue;
+                            Transform cur = hitCol.transform;
+                            for (int depth = 0; depth < 4 && cur != null; depth++, cur = cur.parent)
+                            {
+                                if (cur.CompareTag("deadend") ||
+                                    cur.name.IndexOf("DeadEnd", StringComparison.OrdinalIgnoreCase) >= 0)
+                                    return false;
+                            }
+                        }
+                    }
+
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private Transform SpawnAndRegisterOasisAt(
             GameObject template,
             PlayMakerFSM engineFsm,
             int col,
             int rank,
-            int doorWorldDir)
+            int doorWorldDir,
+            bool connectToExistingRoom = false,
+            Transform adjacentDoorTf = null)
         {
             int tileIndex = rank * 5 + col + 1;
             Transform tileTf = _theGridGo.transform.Find($"Tile {tileIndex}");
@@ -909,8 +1225,18 @@ namespace BluePrinceExpansion.Rooms
             spawnedGo.transform.rotation = roomRot;
             spawnedGo.SetActive(true);
 
-            // 3. Ensure S Door is a fully functional clickable Blue Prince drafting door facing doorWorldDir!
-            EnsureFunctionalDraftingDoor(spawnedGo.transform, doorWorldDir, col, rank, tileIndex);
+            // 3. Configure Oasis doorway:
+            //    - Facing an EMPTY neighbor tile -> clickable drafting door ("S Door (Mirage)").
+            //    - Facing an EXISTING room's open doorway -> clean open passage with ZERO drafting Door Code,
+            //      while keeping S DeadEnd OFF so the neighbor's door opens instead of spawning a DeadEnd wall!
+            if (connectToExistingRoom)
+            {
+                EnsureOpenPassageWithoutDraftingDoor(spawnedGo.transform);
+            }
+            else
+            {
+                EnsureFunctionalDraftingDoor(spawnedGo.transform, doorWorldDir, col, rank, tileIndex);
+            }
 
             // 4. Mark Tile {tileIndex} occupied (TILE ROOM NAME = "Oasis") & reveal its Blueprint Map Tile!
             var tileFsm = tileTf.GetComponent<PlayMakerFSM>();
@@ -952,14 +1278,30 @@ namespace BluePrinceExpansion.Rooms
                 try { rootFsms[i]?.SendEvent("Begin"); } catch { }
             }
 
-            // Also notify any existing adjacent room doors pointing into this newly occupied tile so they seal cleanly!
+            // Prime TargetTile on the aligned adjacent room's door BEFORE triggering checkdoors so CHECK DOORS 2
+            // definitely reads our newly occupied Tile {tileIndex} ("Oasis") and swings open cleanly.
+            if (connectToExistingRoom && adjacentDoorTf != null)
+            {
+                PrimeAdjacentDoorTargetTile(adjacentDoorTf, tileTf.gameObject);
+            }
+
+            // Notify any existing adjacent room doors bordering this newly occupied tile:
+            // - Doors facing our 3 closed Oasis walls seal cleanly into DeadEnds.
+            // - A door aligned with our open South doorway (S DeadEnd OFF) transitions via CHECK DOORS 2 -> Open z Door!
             NotifyAdjacentExistingDoors(col, rank);
+
+            // Guarantee the aligned adjacent room's door opens even if it was not registered in PLAN MANAGEMENT/doorlist
+            // (e.g. Entrance Hall doors or custom/preserved room doors), and can never trigger a draft into Oasis.
+            if (connectToExistingRoom && adjacentDoorTf != null)
+            {
+                EnsureAdjacentDoorOpens(adjacentDoorTf, tileIndex, tileTf.gameObject);
+            }
 
             char colChar = (char)('A' + col);
             string[] dirNames = { "North", "East", "South", "West" };
             ExpansionCore.DebugInfo(
                 $"[OasisLogic] Auto-drafted Oasis at {colChar}{rank + 1} (Tile {tileIndex}, pos={worldPos}) " +
-                $"with functional door facing {dirNames[doorWorldDir]} (rot={rotSteps * 90}°).");
+                $"facing {dirNames[doorWorldDir]} (rot={rotSteps * 90}°, connectToExisting={connectToExistingRoom}).");
 
             return spawnedGo.transform;
         }
@@ -1049,6 +1391,10 @@ namespace BluePrinceExpansion.Rooms
             var pool = ExpansionSceneCache.GetRoomSpawnPools();
             if (pool == null) return;
 
+            _instance.EnsureGridAndDraftRefs();
+            bool[,] occupied = _instance.BuildManorOccupancyGrid();
+            GetManorGridOrigin(out float originX, out float originZ);
+
             var byCoord = new Dictionary<string, Transform>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < pool.transform.childCount; i++)
             {
@@ -1058,7 +1404,9 @@ namespace BluePrinceExpansion.Rooms
 
                 byCoord[GetOasisCoordKey(ch)] = ch;
 
-                // Repair missing "S Door (Mirage)" if S Door was disabled by LayoutManager without Door Code
+                // Repair missing "S Door (Mirage)" if S Door was disabled by LayoutManager without Door Code,
+                // ONLY when the neighbor tile in doorWorldDir is in-bounds and UNOCCUPIED (never draft into an existing room!).
+                if (IsOuterRoomOasis(ch)) continue;
                 var doorsRoot = ch.Find("_GAMEPLAY/_DOORS");
                 if (doorsRoot != null)
                 {
@@ -1067,12 +1415,17 @@ namespace BluePrinceExpansion.Rooms
                     bool sHasCode = sDoor != null && sDoor.Find("Door Code")?.GetComponent<PlayMakerFSM>() != null;
                     if (mirage == null && sDoor != null && !sDoor.gameObject.activeSelf && !sHasCode)
                     {
-                        int col = Mathf.Clamp(Mathf.RoundToInt((ch.position.x - 15f) / 10f), 0, 4);
-                        int rank = Mathf.Clamp(Mathf.RoundToInt((ch.position.z - 10f) / 10f), 0, 8);
+                        int col = Mathf.Clamp(Mathf.RoundToInt((ch.position.x - originX) / 10f), 0, 4);
+                        int rank = Mathf.Clamp(Mathf.RoundToInt((ch.position.z - originZ) / 10f), 0, 8);
                         int tileIdx = rank * 5 + col + 1;
                         int rotSteps = ((Mathf.RoundToInt(ch.eulerAngles.y / 90f) % 4) + 4) % 4;
                         int doorWorldDir = (rotSteps + 2) % 4; // Local -Z (South) rotated by room yaw
-                        _instance.EnsureFunctionalDraftingDoor(ch, doorWorldDir, col, rank, tileIdx);
+                        int nCol = col + DirDCol[doorWorldDir];
+                        int nRank = rank + DirDRank[doorWorldDir];
+                        if (nCol >= 0 && nCol < 5 && nRank >= 0 && nRank < 9 && !occupied[nCol, nRank])
+                        {
+                            _instance.EnsureFunctionalDraftingDoor(ch, doorWorldDir, col, rank, tileIdx);
+                        }
                     }
                 }
             }
@@ -1180,6 +1533,48 @@ namespace BluePrinceExpansion.Rooms
 
             // Guarantee DeadEnds markers exist on the 3 CLOSED sides (N, E, W in room-local coords)
             // and are OFF on the open doorway side (S in room-local coords)!
+            EnsureOasisDeadEndMarkers(roomTf);
+        }
+
+        /// <summary>
+        /// Configures an auto-drafted Oasis whose doorway aligns with an already-present adjacent room's
+        /// open doorway: removes/disables any drafting Door Code on the Oasis side so it can never trigger
+        /// a draft into the existing room, while keeping S DeadEnd OFF and N/E/W DeadEnds ON.
+        /// </summary>
+        private void EnsureOpenPassageWithoutDraftingDoor(Transform roomTf)
+        {
+            var doorsRoot = roomTf.Find("_GAMEPLAY/_DOORS");
+            if (doorsRoot != null)
+            {
+                string[] disableDoors = { "N Door", "E Door", "W Door", "S Door (Mirage)" };
+                for (int i = 0; i < disableDoors.Length; i++)
+                {
+                    Transform d = doorsRoot.Find(disableDoors[i]);
+                    if (d != null) d.gameObject.SetActive(false);
+                }
+
+                Transform sDoor = doorsRoot.Find("S Door");
+                if (sDoor != null)
+                {
+                    Transform sDoorCode = sDoor.Find("Door Code");
+                    if (sDoorCode != null)
+                    {
+                        sDoorCode.gameObject.SetActive(false);
+                        sDoor.gameObject.SetActive(false);
+                    }
+                    else
+                    {
+                        // Corridor's bare entry frame has no Door Code or door leaf; keep it clean & open.
+                        sDoor.gameObject.SetActive(true);
+                    }
+                }
+            }
+
+            EnsureOasisDeadEndMarkers(roomTf);
+        }
+
+        private static void EnsureOasisDeadEndMarkers(Transform roomTf)
+        {
             var deadEndsRoot = roomTf.Find("_GAMEPLAY/DeadEnds");
             if (deadEndsRoot != null)
             {
@@ -1192,6 +1587,94 @@ namespace BluePrinceExpansion.Rooms
                     Transform d = deadEndsRoot.Find(closedNames[i]);
                     if (d != null) d.gameObject.SetActive(true);
                 }
+            }
+        }
+
+        private static bool IsDoorWaitingForCheck(string stateName)
+        {
+            return string.Equals(stateName, "Wait", StringComparison.Ordinal) ||
+                   string.Equals(stateName, "Wait 2", StringComparison.Ordinal) ||
+                   string.Equals(stateName, "Hover", StringComparison.Ordinal) ||
+                   string.Equals(stateName, "Hover 2", StringComparison.Ordinal) ||
+                   string.Equals(stateName, "Wait Security", StringComparison.Ordinal);
+        }
+
+        private static void PrimeAdjacentDoorTargetTile(Transform adjacentDoorTf, GameObject newTileGo)
+        {
+            if (adjacentDoorTf == null || newTileGo == null) return;
+            try
+            {
+                Transform doorCodeTf = adjacentDoorTf.Find("Door Code");
+                var dcFsm = doorCodeTf != null ? doorCodeTf.GetComponent<PlayMakerFSM>() : null;
+                if (dcFsm?.FsmVariables == null) return;
+
+                var tt = dcFsm.FsmVariables.FindFsmGameObject("TargetTile");
+                if (tt != null && tt.Value == null)
+                    tt.Value = newTileGo;
+            }
+            catch (Exception ex)
+            {
+                ExpansionCore.DebugInfo($"[OasisLogic] PrimeAdjacentDoorTargetTile note: {ex.Message}");
+            }
+        }
+
+        private static void EnsureAdjacentDoorOpens(Transform adjacentDoorTf, int newTileIdx, GameObject newTileGo)
+        {
+            if (adjacentDoorTf == null) return;
+            try
+            {
+                Transform doorCodeTf = adjacentDoorTf.Find("Door Code");
+                if (doorCodeTf == null || !doorCodeTf.gameObject.activeInHierarchy) return;
+
+                var dcFsm = doorCodeTf.GetComponent<PlayMakerFSM>();
+                if (dcFsm == null) return;
+
+                string beforeState = dcFsm.ActiveStateName ?? "";
+                if (IsDoorWaitingForCheck(beforeState))
+                {
+                    // Ensure TargetTile points at our newly occupied Oasis tile so CHECK DOORS 2 recognizes it.
+                    if (newTileGo != null && dcFsm.FsmVariables != null)
+                        SetFsmGo(dcFsm.FsmVariables, "TargetTile", newTileGo);
+
+                    try { dcFsm.SendEvent("checkdoors"); } catch { }
+
+                    string afterState = dcFsm.ActiveStateName ?? "";
+                    if (IsDoorWaitingForCheck(afterState))
+                    {
+                        // Direct fallback if this door variant doesn't accept checkdoors from its current state:
+                        // enter Open z Door (or broadcast Open Sesame directly) and strip clickable draft collider.
+                        bool transitioned = false;
+                        try
+                        {
+                            dcFsm.Fsm?.SetState("Open z Door");
+                            transitioned = string.Equals(dcFsm.ActiveStateName, "Open z Door", StringComparison.Ordinal);
+                        }
+                        catch { }
+
+                        if (!transitioned)
+                        {
+                            var childFsms = doorCodeTf.GetComponentsInChildren<PlayMakerFSM>(true);
+                            for (int i = 0; i < childFsms.Length; i++)
+                            {
+                                if (childFsms[i] != null && childFsms[i] != dcFsm)
+                                {
+                                    try { childFsms[i].SendEvent("Open Sesame"); } catch { }
+                                }
+                            }
+                            var dcCol = doorCodeTf.GetComponent<Collider>();
+                            if (dcCol != null) dcCol.enabled = false;
+                            dcFsm.enabled = false;
+                        }
+                    }
+
+                    ExpansionCore.DebugInfo(
+                        $"[OasisLogic] Aligned adjacent door '{adjacentDoorTf.name}' (Tile {newTileIdx}): " +
+                        $"state '{beforeState}' -> '{dcFsm.ActiveStateName}'.");
+                }
+            }
+            catch (Exception ex)
+            {
+                ExpansionCore.Log.Warning($"[OasisLogic] EnsureAdjacentDoorOpens warning: {ex.Message}");
             }
         }
 
@@ -1264,10 +1747,7 @@ namespace BluePrinceExpansion.Rooms
                     if (delta.sqrMagnitude > 36f) continue;
 
                     var fsm = go.GetComponent<PlayMakerFSM>();
-                    if (fsm != null &&
-                        (string.Equals(fsm.ActiveStateName, "Wait", StringComparison.Ordinal) ||
-                         string.Equals(fsm.ActiveStateName, "Wait 2", StringComparison.Ordinal) ||
-                         string.Equals(fsm.ActiveStateName, "Wait Security", StringComparison.Ordinal)))
+                    if (fsm != null && IsDoorWaitingForCheck(fsm.ActiveStateName))
                     {
                         try { fsm.SendEvent("checkdoors"); } catch { }
                     }
@@ -2009,6 +2489,35 @@ namespace BluePrinceExpansion.Rooms
         }
 
 #if DEBUG
+        public static void DebugSetForceFallbackOnly(bool enabled)
+        {
+            _debugForceFallbackOnly = enabled;
+        }
+
+        public static string DebugInspectFallbackCandidates()
+        {
+            if (_instance == null) return "no_instance";
+            _instance.EnsureGridAndDraftRefs();
+            bool[,] occ = _instance.BuildManorOccupancyGrid();
+            Transform[,] grid = _instance.BuildManorRoomGrid();
+            var list = _instance.CollectExistingDoorwayFallbackSlots(occ, grid);
+            string[] dirNames = { "N", "E", "S", "W" };
+            var parts = new List<string>(list.Count);
+            for (int i = 0; i < list.Count; i++)
+            {
+                var item = list[i];
+                var dParts = new List<string>(item.dirs.Count);
+                for (int j = 0; j < item.dirs.Count; j++)
+                {
+                    var d = item.dirs[j];
+                    string doorName = d.doorTf != null ? d.doorTf.name : "open-arch";
+                    dParts.Add($"{dirNames[d.dir]}({doorName})");
+                }
+                parts.Add($"{(char)('A' + item.col)}{item.rank + 1}:[{string.Join(",", dParts)}]");
+            }
+            return $"count={list.Count} | {string.Join(" ; ", parts)}";
+        }
+
         public static void DebugSyncCycle()
         {
             _instance?.SyncOasisCycleAndVisuals(force: true);

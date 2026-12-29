@@ -2120,6 +2120,7 @@ namespace BluePrinceExpansion.Orindia
             if (WorldZoneService.IsZoneActive(WorldZoneIds.OrindianRuins))
             {
                 WorldZoneService.ReturnToBaseZone(reason: "OrindianExternalExit", isExternalExit: true);
+                EstateWeatherVisuals.NotifyReturnedToEstate();
                 return;
             }
             if (!IsPlayerInOrindianCastle && (_castleRoot == null || !_castleRoot.activeSelf))
@@ -2144,7 +2145,8 @@ namespace BluePrinceExpansion.Orindia
             if (player == null)
             {
                 WorldZoneService.ReturnToBaseZone(reason: "B2AscentNoPlayer", ensureChessLevelReady: true);
-                B2WorldIsolator.EnsureChessLevelAwake();
+                EstateWeatherVisuals.NotifyReturnedToEstate();
+                B2WorldIsolator.EnsureChessElevatorLandingReady();
                 return;
             }
 
@@ -2165,6 +2167,9 @@ namespace BluePrinceExpansion.Orindia
                 _ascentFpc.m_GravityMultiplier = 0f;
                 _ascentFpc.m_MoveDir = Vector3.zero;
             }
+            // Keep CharacterController disabled throughout the lockstep ascent so FirstPersonController.FixedUpdate()
+            // never bobs/fights the rising cab while FirstPersonController.Update() preserves free 360 camera look.
+            if (_ascentCc != null) _ascentCc.enabled = false;
 
             PlayProceduralAscentAudio();
             ExpansionCore.DebugInfo("[OrindianCastleGrid] Starting ~3s B2 elevator ascent back to Chess puzzle level.");
@@ -2224,9 +2229,7 @@ namespace BluePrinceExpansion.Orindia
                     nextPos.z = _ascentCabCenterXZ.z + off.y;
                 }
 
-                if (_ascentCc != null) _ascentCc.enabled = false;
                 player.transform.position = nextPos;
-                if (_ascentCc != null) _ascentCc.enabled = true;
                 Physics.SyncTransforms();
 
                 if (t >= 1.00f)
@@ -2243,9 +2246,11 @@ namespace BluePrinceExpansion.Orindia
                     ResetClonedElevatorToOpenRest();
 
                     // Transition back to Mount Holly Manor via WorldZoneService (deactivates _castleRoot & releases
-                    // 4.02 MB cavern meshes, restores Vanilla World skipping Precipice conflicts), then wake Chess level!
+                    // 4.02 MB cavern meshes, restores vanilla camera/fog/cullers skipping Precipice conflicts),
+                    // re-sync any active Mora-Jai weather, and dock Candle Room/Gas Joint cleanly at the Cliff Elevator!
                     WorldZoneService.ReturnToBaseZone(reason: "B2ElevatorAscent", ensureChessLevelReady: true);
-                    B2WorldIsolator.EnsureChessLevelAwake();
+                    EstateWeatherVisuals.NotifyReturnedToEstate();
+                    B2WorldIsolator.EnsureChessElevatorLandingReady();
                     Physics.SyncTransforms();
 
                     // Resolve Chess-level Cliff Elevator landing position & block immediate descent retrigger
@@ -2253,6 +2258,7 @@ namespace BluePrinceExpansion.Orindia
                     BlackFlamesController.BlockElevatorRetrigger(6.0f);
 
                     RestoreAscentFpcGravity();
+                    if (_ascentCc != null) _ascentCc.enabled = true;
                     WarpPlayerSafely(chessLanding, setFacingYaw: false, facingYawDeg: 0f, keepFrozen: false);
                     ExpansionCore.DebugInfo($"[OrindianCastleGrid] Returned player to Chess-level Cliff Elevator at {chessLanding}.");
 
@@ -2404,6 +2410,7 @@ namespace BluePrinceExpansion.Orindia
                 {
                     _wasPlayerInOrindianCastle = false;
                     WorldZoneService.ReturnToBaseZone(reason: "OrindianBoundsGuard", isExternalExit: true);
+                    EstateWeatherVisuals.NotifyReturnedToEstate();
                 }
                 return;
             }

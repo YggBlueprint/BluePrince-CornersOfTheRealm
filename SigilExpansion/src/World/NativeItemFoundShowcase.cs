@@ -42,8 +42,17 @@ namespace BluePrinceExpansion.World
         private static Material _youFoundGraphicMat;
         private static Color _youFoundBaseColor = Color.white;
 
+        private static Vector3 _rigBaseLocalPos = new Vector3(3.67f, 0f, 7.94f);
         private static Vector3 _pivotBaseLocalScale = Vector3.one;
         private static Vector3 _pivotBaseLocalPos = Vector3.zero;
+
+        // Vanilla You Found Shovel / You Found Compass timing parity (verified in level2):
+        //   State 1: Wait(0.5s) input lockout
+        //   State 2: Wait indefinitely for dismiss input (no auto-dismiss)
+        //   State 4: iTweenMoveTo Y = -13.82 over 1.0s (easeInBack), then UnFreeze + deactivate
+        private const float VanillaMinDismissTime = 0.50f;
+        private const float VanillaCloseDuration = 1.00f;
+        private const float VanillaDismissDropY = -13.82f;
 
         // Cached vanilla AudioClips (resolved once per session on first pickup)
         private static bool _audioSearched;
@@ -57,7 +66,6 @@ namespace BluePrinceExpansion.World
         private static float _elapsed;
         private static float _closeElapsed;
         private static float _minDismissTime;
-        private static float _autoDismissTime;
         private static float _baseSpinYaw;
         private static float _baseSpinPitch = -14f;
         private static bool _previewHold;
@@ -196,11 +204,11 @@ namespace BluePrinceExpansion.World
                 _previewHold = previewHold;
                 _elapsed = previewHold ? 0.80f : 0f;
                 _closeElapsed = 0f;
-                _minDismissTime = isFirstDiscovery ? 0.85f : 0.45f;
-                _autoDismissTime = previewHold ? 20.0f : (isFirstDiscovery ? 4.80f : 2.55f);
+                _minDismissTime = VanillaMinDismissTime;
                 _baseSpinYaw = -20f;
                 _baseSpinPitch = pitchDeg;
 
+                _rigRoot.transform.localPosition = _rigBaseLocalPos;
                 _spinPivot.localPosition = _pivotBaseLocalPos;
                 _spinPivot.localScale = previewHold ? _pivotBaseLocalScale : (Vector3.one * 0.01f);
                 _spinPivot.localRotation = Quaternion.Euler(_baseSpinPitch, previewHold ? -14f : (_baseSpinYaw + _elapsed * 28f), 0f);
@@ -292,23 +300,25 @@ namespace BluePrinceExpansion.World
                     ExpansionInputService.IsUiConfirmDown() ||
                     ExpansionInputService.IsUiCancelDown());
 
-                if (userDismiss || _elapsed >= _autoDismissTime)
+                if (userDismiss)
                 {
                     _closing = true;
                     _closeElapsed = 0f;
+                    _spinPivot.localScale = _pivotBaseLocalScale;
+                    SetVisualAlpha(1f);
                 }
             }
             else
             {
                 _closeElapsed += dt;
-                float outT = Mathf.Clamp01(_closeElapsed / 0.24f);
-                float inv = 1f - outT;
-                float smooth = inv * inv;
+                float outT = Mathf.Clamp01(_closeElapsed / VanillaCloseDuration);
+                float eased = EaseInBack(outT);
 
-                _spinPivot.localScale = _pivotBaseLocalScale * Mathf.Max(0.005f, smooth);
-                float yaw = _baseSpinYaw + (_elapsed + _closeElapsed) * 28f;
+                _rigRoot.transform.localPosition = _rigBaseLocalPos + new Vector3(0f, VanillaDismissDropY * eased, 0f);
+                float yaw = _previewHold ? -14f : (_baseSpinYaw + (_elapsed + _closeElapsed) * 28f);
                 _spinPivot.localRotation = Quaternion.Euler(_baseSpinPitch, yaw, 0f);
-                SetVisualAlpha(smooth);
+                if (_spotlight != null)
+                    _spotlight.transform.LookAt(_spinPivot.position);
 
                 if (outT >= 1f)
                     ForceFinishImmediate();
@@ -336,7 +346,10 @@ namespace BluePrinceExpansion.World
             _active = false;
             _closing = false;
             if (_rigRoot != null)
+            {
+                _rigRoot.transform.localPosition = _rigBaseLocalPos;
                 _rigRoot.SetActive(false);
+            }
 
             NativeBlueprintUi.SetVanillaMenuLock(MenuLockOwnerKey, false);
             ControllerFocusBlocker.SetBlocked(MenuLockOwnerKey, false);
@@ -403,6 +416,7 @@ namespace BluePrinceExpansion.World
 
             _rigRoot = Object.Instantiate(templateTf.gameObject, youFoundRootGo.transform, false);
             _rigRoot.name = "CotR_YouFoundItem";
+            _rigBaseLocalPos = _rigRoot.transform.localPosition;
             _rigRoot.SetActive(false);
 
             // 1. Strip ALL vanilla PlayMakerFSMs so vanilla Compass logic/audio/timers NEVER run!
@@ -674,6 +688,12 @@ namespace BluePrinceExpansion.World
             const float c3 = c1 + 1f;
             float x = t - 1f;
             return 1f + c3 * x * x * x + c1 * x * x;
+        }
+
+        private static float EaseInBack(float t)
+        {
+            const float s = 1.70158f;
+            return t * t * ((s + 1f) * t - s);
         }
     }
 }

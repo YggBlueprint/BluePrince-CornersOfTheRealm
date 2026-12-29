@@ -3,6 +3,7 @@ using Il2Cpp;
 using Il2CppHutongGames.PlayMaker;
 using Il2CppTMPro;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityStandardAssets.Characters.FirstPerson;
 
 namespace BluePrinceFramework.Scene
@@ -31,6 +32,12 @@ namespace BluePrinceFramework.Scene
 
         private static GameObject _terrainRoot;
         private static float _terrainRetryAt;
+
+        private static GameObject _mansionRoot;
+        private static float _mansionRetryAt;
+
+        private static GameObject _roomsRoot;
+        private static float _roomsRetryAt;
 
         private static GameObject _undergroundRoot;
         private static float _undergroundRetryAt;
@@ -73,6 +80,8 @@ namespace BluePrinceFramework.Scene
             _roomSpawnPools = null; _poolsRetryAt = 0f;
             _candleRoom = null; _candleRetryAt = 0f;
             _terrainRoot = null; _terrainRetryAt = 0f;
+            _mansionRoot = null; _mansionRetryAt = 0f;
+            _roomsRoot = null; _roomsRetryAt = 0f;
             _undergroundRoot = null; _undergroundRetryAt = 0f;
             _entranceHall = null; _entranceRetryAt = 0f;
             _roomEngines = null; _enginesRetryAt = 0f;
@@ -236,6 +245,30 @@ namespace BluePrinceFramework.Scene
             return _roomSpawnPools;
         }
 
+        /// <summary>
+        /// Inactive-safe O(roots) lookup for a top-level root GameObject in the active scene
+        /// (avoids global <c>Resources.FindObjectsOfTypeAll</c> scans while still finding roots
+        /// temporarily deactivated by vanilla cull triggers such as <c>Cull - Grotto/ON Box</c>).
+        /// </summary>
+        public static GameObject FindTopLevelSceneObject(string rootName)
+        {
+            if (string.IsNullOrEmpty(rootName)) return null;
+            var direct = GameObject.Find("/" + rootName);
+            if (direct != null) return direct;
+
+            var scene = SceneManager.GetActiveScene();
+            if (!scene.IsValid()) return null;
+            var roots = scene.GetRootGameObjects();
+            if (roots == null) return null;
+            for (int i = 0; i < roots.Length; i++)
+            {
+                var r = roots[i];
+                if (r != null && string.Equals(r.name, rootName, StringComparison.Ordinal))
+                    return r;
+            }
+            return null;
+        }
+
         public static GameObject GetTerrainRoot()
         {
             EnsureFresh();
@@ -243,9 +276,33 @@ namespace BluePrinceFramework.Scene
             float now = Time.unscaledTime;
             if (now < _terrainRetryAt) return null;
 
-            _terrainRoot = GameObject.Find("/TERRAIN");
+            _terrainRoot = FindTopLevelSceneObject("TERRAIN");
             if (_terrainRoot == null) _terrainRetryAt = now + 3.0f;
             return _terrainRoot;
+        }
+
+        public static GameObject GetMansionRoot()
+        {
+            EnsureFresh();
+            if (_mansionRoot != null) return _mansionRoot;
+            float now = Time.unscaledTime;
+            if (now < _mansionRetryAt) return null;
+
+            _mansionRoot = FindTopLevelSceneObject("THE MANSION");
+            if (_mansionRoot == null) _mansionRetryAt = now + 3.0f;
+            return _mansionRoot;
+        }
+
+        public static GameObject GetRoomsRoot()
+        {
+            EnsureFresh();
+            if (_roomsRoot != null) return _roomsRoot;
+            float now = Time.unscaledTime;
+            if (now < _roomsRetryAt) return null;
+
+            _roomsRoot = FindTopLevelSceneObject("ROOMS");
+            if (_roomsRoot == null) _roomsRetryAt = now + 3.0f;
+            return _roomsRoot;
         }
 
         public static GameObject GetUndergroundRoot()
@@ -255,7 +312,7 @@ namespace BluePrinceFramework.Scene
             float now = Time.unscaledTime;
             if (now < _undergroundRetryAt) return null;
 
-            _undergroundRoot = GameObject.Find("/UNDERGROUND");
+            _undergroundRoot = FindTopLevelSceneObject("UNDERGROUND");
             if (_undergroundRoot == null) _undergroundRetryAt = now + 3.0f;
             return _undergroundRoot;
         }
