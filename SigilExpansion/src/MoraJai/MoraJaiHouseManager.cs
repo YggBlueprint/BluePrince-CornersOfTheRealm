@@ -227,6 +227,19 @@ namespace BluePrinceExpansion
             _instance.ScanCornersNow();
         }
 
+        /// <summary>Invalidates cached room color masks (e.g. after a Shop Upgrade changes a room's dual color).</summary>
+        public static void InvalidateRoomColorCache()
+        {
+            if (_instance == null) return;
+            _instance._roomColorMaskCache.Clear();
+            _instance._categoryCacheBuilt = false;
+            _instance._lastPoolChildCount = -1;
+            _instance._lastInstantiatedCount = -1;
+            _instance._nextScanTime = 0f;
+            if (GridManager.Instance != null && !_instance._debugPauseScan)
+                RefreshCornersNow();
+        }
+
         /// <summary>Maps Blueprint/UI corner index [0=A9, 1=E9, 2=A1, 3=E1] to Manor corner index [0=A1, 1=E1, 2=A9, 3=E9].</summary>
         public static int UiCornerToManorIndex(int uiCornerIdx)
         {

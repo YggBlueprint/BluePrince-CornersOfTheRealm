@@ -143,7 +143,7 @@ namespace BluePrinceExpansion
 
             int origGemCost = rareFsm.FsmVariables.FindFsmInt("GEM COST")?.Value ?? 0;
             int effRarity = GetEffectiveRoomRarity(rareFsm);
-            WaiveEngineGemCostTemporarily(rareFsm);
+            WaiveEngineGemCostTemporarily(rareFsm, rareEngine.name);
 
             // MASTER PICKER - OVERRIDE State 81 copies MasterPicker.RoomEngine -> PLAN MANAGEMENT.CurrentRoomEngine
             // right before Trigger Room Engine 3 reads ROOM NAME, GEM COST (now 0), rotations, and textures!
@@ -323,7 +323,7 @@ namespace BluePrinceExpansion
                 var fsm = ch.GetComponent<PlayMakerFSM>();
                 if (fsm == null) continue;
                 if (IsGreenRoomEngine(ch.gameObject, fsm))
-                    WaiveEngineGemCostTemporarily(fsm, isGreenRoom: true);
+                    WaiveEngineGemCostTemporarily(fsm, ch.name, isGreenRoom: true);
             }
         }
 
@@ -415,16 +415,17 @@ namespace BluePrinceExpansion
                 costVar.Value = 0;
         }
 
-        private void WaiveEngineGemCostTemporarily(PlayMakerFSM engineFsm, bool isGreenRoom = false)
+        private void WaiveEngineGemCostTemporarily(PlayMakerFSM engineFsm, string engineName, bool isGreenRoom = false)
         {
             if (engineFsm == null) return;
+            if (ExpansionSceneCache.IsRoomEngineAxed(engineName)) return;
             var gemVar = engineFsm.FsmVariables.FindFsmInt("GEM COST");
             if (gemVar == null || gemVar.Value <= 0) return;
 
             for (int i = 0; i < _tempWaivedGemCosts.Count; i++)
                 if (_tempWaivedGemCosts[i].GemVar == gemVar) return;
 
-            _tempWaivedGemCosts.Add((gemVar, gemVar.Value, isGreenRoom));
+            _tempWaivedGemCosts.Add((engineName, gemVar, gemVar.Value, isGreenRoom));
             gemVar.Value = 0;
         }
 
@@ -433,12 +434,12 @@ namespace BluePrinceExpansion
             if (_tempWaivedGemCosts.Count == 0) return;
 
             // If Terrace was drafted during this session, Terrace keeps all Green Rooms at 0 Gems for the day —
-            // do not overwrite Terrace's 0-gem bonus on Green Rooms back to non-zero!
+            // do not overwrite Terrace's 0-gem bonus on Green Rooms (or any permanently Axed room!) back to non-zero!
             bool terraceActive = IsTerraceDraftedToday();
             for (int i = 0; i < _tempWaivedGemCosts.Count; i++)
             {
-                var (gemVar, orig, isGreen) = _tempWaivedGemCosts[i];
-                if (gemVar != null && !(terraceActive && isGreen))
+                var (engineName, gemVar, orig, isGreen) = _tempWaivedGemCosts[i];
+                if (gemVar != null && !(terraceActive && isGreen) && !ExpansionSceneCache.IsRoomEngineAxed(engineName))
                     gemVar.Value = orig;
             }
             _tempWaivedGemCosts.Clear();

@@ -72,6 +72,15 @@ namespace BluePrinceExpansion.Powers
         private bool _pendingUpgradeSync;
         private float _upgradeSyncAt;
 
+        // Defer preserved room root `Begin` FSM events until vanilla PLAN PICKER finishes its dawn
+        // chain (5s State 1 wait -> upgrades -> 2s Axed Room 1 wait -> Axed Room 1..3 -> Repellent).
+        // Rooms like The Pool, Greenhouse, Throne Room (ascended), Pool Hall, and Her Ladyship's Chamber
+        // immediately send Global Transition events to PLAN PICKER on `Begin`, which otherwise yanks
+        // PLAN PICKER into a dead-end state and silently aborts Axed Room 1..3 for the entire day!
+        private readonly List<GameObject> _pendingBeginRooms = new List<GameObject>(2);
+        private float _nextBeginPollAt;
+        private float _beginFallbackDeadline;
+
         private readonly List<(GameObject RoomGo, int TileIdx, GameObject EngineGo, int Yaw)> _preservedSpawnedRooms =
             new List<(GameObject, int, GameObject, int)>(2);
         private readonly List<Transform> _preservedRoomTfs = new List<Transform>(2);
@@ -147,6 +156,10 @@ namespace BluePrinceExpansion.Powers
             _instance._pendingMorningSpawn = false;
             _instance._pendingPostSpawnRefresh = false;
             _instance._pendingUpgradeSync = false;
+            _instance._pendingBeginRooms.Clear();
+            _instance._nextBeginPollAt = 0f;
+            _instance._beginFallbackDeadline = 0f;
+            ExpansionSceneCache.MarkPlanPickerDawnSetupComplete();
 
             // Re-link preserved room transforms so SigilManager.CheckDraftLock ignores preserved overnight rooms
             _instance._preservedSpawnedRooms.Clear();
@@ -225,6 +238,9 @@ namespace BluePrinceExpansion.Powers
             _postSpawnRefreshFrame = -1;
             _pendingUpgradeSync = false;
             _upgradeSyncAt = 0f;
+            _pendingBeginRooms.Clear();
+            _nextBeginPollAt = 0f;
+            _beginFallbackDeadline = 0f;
             _preservedSpawnedRooms.Clear();
             _preservedRoomTfs.Clear();
             _preservedRoomGo = null;
@@ -295,7 +311,8 @@ namespace BluePrinceExpansion.Powers
         public void OnUpdate()
         {
             // Zero per-frame cost during normal gameplay once today's morning check & restore are done
-            if (!_awaitingDayResolution && !_pendingMorningSpawn && !_pendingPostSpawnRefresh && !_pendingUpgradeSync)
+            if (!_awaitingDayResolution && !_pendingMorningSpawn && !_pendingPostSpawnRefresh &&
+                !_pendingUpgradeSync && _pendingBeginRooms.Count == 0)
                 return;
 
             if (GridManager.Instance == null || BluePrinceFramework.Persistence.QuickSaveRuntimeGate.IsQuickLoadActive)
@@ -365,7 +382,35 @@ namespace BluePrinceExpansion.Powers
                     FinishPostSpawnRefresh();
                 }
 
-                if (_pendingUpgradeSync && now >= _upgradeSyncAt)
+                if (_pendingBeginRooms.Count > 0 && now >= _nextBeginPollAt)
+                {
+                    bool planPickerReady = ExpansionSceneCache.IsPlanPickerDawnSetupComplete();
+                    bool timedOut = _beginFallbackDeadline > 0f && now >= _beginFallbackDeadline;
+                    if (planPickerReady || timedOut)
+                    {
+                        var roomGo = _pendingBeginRooms[0];
+                        _pendingBeginRooms.RemoveAt(0);
+                        if (roomGo != null)
+                        {
+                            var roomFsm = FindMainFsm(roomGo);
+                            if (roomFsm != null)
+                            {
+                                try { roomFsm.SendEvent("Begin"); } catch { /* non-fatal */ }
+                            }
+                            ExpansionCore.DebugInfo(
+                                $"[CoraricaPermafrost] Fired deferred 'Begin' on preserved room '{roomGo.name}' " +
+                                $"(planPickerReady={planPickerReady}, timedOut={timedOut}, remaining={_pendingBeginRooms.Count}).");
+                        }
+                        // Stagger additional preserved rooms slightly so any PLAN PICKER global branch finishes cleanly
+                        _nextBeginPollAt = _pendingBeginRooms.Count > 0 ? now + 0.15f : 0f;
+                    }
+                    else
+                    {
+                        _nextBeginPollAt = now + 0.25f;
+                    }
+                }
+
+                if (_pendingUpgradeSync && (ExpansionSceneCache.IsPlanPickerDawnSetupComplete() || now >= _upgradeSyncAt))
                 {
                     _pendingUpgradeSync = false;
                     RefreshPreservedMapVisualsAfterUpgradePass();
@@ -377,6 +422,7 @@ namespace BluePrinceExpansion.Powers
                 _pendingMorningSpawn = false;
                 _pendingPostSpawnRefresh = false;
                 _pendingUpgradeSync = false;
+                _pendingBeginRooms.Clear();
                 ExpansionCore.Log.Error($"[CoraricaPermafrost] OnUpdate error: {ex}");
             }
         }
@@ -1084,11 +1130,27 @@ namespace BluePrinceExpansion.Powers
 
             roomGo.SetActive(true);
 
-            // 3. Fire room Begin FSM + stream Addressables meshes + register in GridManager
-            var roomFsm = FindMainFsm(roomGo);
-            if (roomFsm != null)
+            // 3. Fire room Begin FSM (deferred until PLAN PICKER completes dawn Axed Room 1..3 + Repellent,
+            //    so rooms that fire PLAN PICKER global events on Begin — The Pool, Greenhouse, Throne Room,
+            //    Pool Hall, Her Ladyship's Chamber — never abort PLAN PICKER's dawn setup!) + stream meshes
+            if (ExpansionSceneCache.IsPlanPickerDawnSetupComplete())
             {
-                try { roomFsm.SendEvent("Begin"); } catch { /* non-fatal */ }
+                var roomFsm = FindMainFsm(roomGo);
+                if (roomFsm != null)
+                {
+                    try { roomFsm.SendEvent("Begin"); } catch { /* non-fatal */ }
+                }
+            }
+            else
+            {
+                _pendingBeginRooms.Add(roomGo);
+                float now = Time.unscaledTime;
+                if (_nextBeginPollAt <= 0f)
+                    _nextBeginPollAt = now + 0.25f;
+                if (_beginFallbackDeadline <= 0f)
+                    _beginFallbackDeadline = now + 15.0f;
+                ExpansionCore.DebugInfo(
+                    $"[CoraricaPermafrost] Deferred 'Begin' for preserved room '{roomGo.name}' until PLAN PICKER finishes dawn setup.");
             }
 
             var roomComp = roomGo.GetComponent<Room>();

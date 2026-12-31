@@ -66,12 +66,22 @@ namespace BluePrinceExpansion.Rooms
         private const float StreamInitVy = 0.24f;
         private const int RipplesPerSpout = 3;
 
+        // Explicit Transparent renderQueue ladder so Unity NEVER flips draw order between
+        // StylizedWaterOld pool water (3000) and turtle splashes/ripples based on camera angle/distance.
+        private const int PoolWaterRenderQueue = 3000;
+        private const int RippleRenderQueue = 3010;
+        private const int FoamCollarRenderQueue = 3015;
+        private const int StreamRenderQueue = 3020;
+        private const int SplashParticleRenderQueue = 3025;
+
         // Cached shared water assets (resolved once per process with DontUnloadUnusedAsset; zero per-frame lookups!)
         private static bool _vanillaWaterChecked;
         private static float _nextVanillaWaterRetryAt;
         private static Material _oasisPoolWaterMat;
         private static Material _vanillaDropletMat;
         private static Material _vanillaFoamMat;
+        private static Material _oasisDropletMat;
+        private static Material _oasisFoamParticleMat;
 
         private static Texture2D _streamTex;
         private static Texture2D _rippleRingTex;
@@ -175,11 +185,13 @@ namespace BluePrinceExpansion.Rooms
             SetFloatIfProp(mat, "_VertexOffset", 1.0f);
             SetFloatIfProp(mat, "_WavesAmplitude", 1.05f);
             SetFloatIfProp(mat, "_WavesDirection", 127.0f);
-            SetFloatIfProp(mat, "_WavesIntensity", 0.0085f);
+            SetFloatIfProp(mat, "_WavesIntensity", 0.0055f);
             SetFloatIfProp(mat, "_WavesSpeed", 1.15f);
             SetFloatIfProp(mat, "_WaveDistortionIntensity", 1.38f);
             SetFloatIfProp(mat, "_TurbulenceDistortionIntesity", 0.48f);
             SetFloatIfProp(mat, "_TurbulenceScale", 1.40f);
+
+            mat.renderQueue = PoolWaterRenderQueue;
 
             SetFloatIfProp(mat, "_MainFoamIntensity", 1.85f);
             SetFloatIfProp(mat, "_MainFoamOpacity", 0.30f);
@@ -256,9 +268,11 @@ namespace BluePrinceExpansion.Rooms
             if (fxLayer < 0) fxLayer = 0;
 
             Mesh quadMesh = EnsureUnitHorizontalQuad();
-            Shader alphaSh = Shader.Find("Legacy Shaders/Particles/Alpha Blended")
-                             ?? Shader.Find("Sprites/Default")
-                             ?? Shader.Find("Unlit/Transparent");
+            // Prefer Sprites/Default (zero soft-particle depth fade, clean vertex-color + _Color alpha blending)
+            // over Legacy Particles/Alpha Blended (whose SOFTPARTICLES_ON depth fade varies with camera angle/distance!).
+            Shader alphaSh = Shader.Find("Sprites/Default")
+                             ?? Shader.Find("Unlit/Transparent")
+                             ?? Shader.Find("Legacy Shaders/Particles/Alpha Blended");
             Texture2D rippleTex = EnsureRippleRingTexture();
             Texture2D foamCollarTex = EnsureFoamCollarTexture();
 
@@ -293,19 +307,19 @@ namespace BluePrinceExpansion.Rooms
                 mr.receiveShadows = false;
 
                 // 2. Ballistic water droplets streaming directly down the exact parabolic arc
-                CreateArcDropletEmitter(root.transform, i, mouthLocal, initVel, flightTime, spec.Scale);
+                CreateArcDropletEmitter(root.transform, i, mouthLocal, initVel, flightTime, spec.Scale, fxLayer);
 
                 // 3. Soft micro-splash droplets popping gently up at the entry point
-                CreateSplashDropletEmitter(root.transform, i, splashLocal, spec.Scale);
+                CreateSplashDropletEmitter(root.transform, i, splashLocal, spec.Scale, fxLayer);
 
                 // 4. Soft aerated splash mist puffs right where the stream meets the pool
-                CreateSplashFoamParticleEmitter(root.transform, i, splashLocal, spec.Scale);
+                CreateSplashFoamParticleEmitter(root.transform, i, splashLocal, spec.Scale, fxLayer);
 
                 // 5. Gently pulsing horizontal aerated froth collar right at the splash impact spot
                 var collarGo = new GameObject($"CotR_TurtleFoamCollar_{i}");
                 collarGo.layer = fxLayer;
                 collarGo.transform.SetParent(root.transform, false);
-                collarGo.transform.localPosition = new Vector3(splashLocal.x, splashLocal.y + 0.008f, splashLocal.z);
+                collarGo.transform.localPosition = new Vector3(splashLocal.x, splashLocal.y + 0.018f, splashLocal.z);
                 collarGo.transform.localRotation = Quaternion.identity;
                 float collarBase = 0.145f * spec.Scale;
                 collarGo.transform.localScale = new Vector3(collarBase, 1f, collarBase);
@@ -315,6 +329,7 @@ namespace BluePrinceExpansion.Rooms
                 {
                     name = $"CotR_OasisFoamCollarMat_{i}",
                     mainTexture = foamCollarTex,
+                    renderQueue = FoamCollarRenderQueue,
                     hideFlags = HideFlags.DontUnloadUnusedAsset
                 };
                 SetAlphaMatTint(collarMat, new Color(0.90f, 1.00f, 0.99f, 0.56f));
@@ -339,7 +354,7 @@ namespace BluePrinceExpansion.Rooms
                     var rGo = new GameObject($"CotR_TurtleRipple_{i}_{r}");
                     rGo.layer = fxLayer;
                     rGo.transform.SetParent(root.transform, false);
-                    float yPos = splashLocal.y + 0.010f + (i * RipplesPerSpout + r) * 0.0004f;
+                    float yPos = splashLocal.y + 0.014f + (i * RipplesPerSpout + r) * 0.0005f;
                     rGo.transform.localPosition = new Vector3(splashLocal.x, yPos, splashLocal.z);
                     rGo.transform.localRotation = Quaternion.Euler(0f, (i * 47f + r * 119f) % 360f, 0f);
                     rGo.transform.localScale = new Vector3(0.08f, 1f, 0.08f);
@@ -349,6 +364,7 @@ namespace BluePrinceExpansion.Rooms
                     {
                         name = $"CotR_OasisRippleMat_{i}_{r}",
                         mainTexture = rippleTex,
+                        renderQueue = RippleRenderQueue,
                         hideFlags = HideFlags.DontUnloadUnusedAsset
                     };
                     SetAlphaMatTint(rMat, new Color(0.84f, 1.00f, 0.99f, 0.0f));
@@ -558,9 +574,10 @@ namespace BluePrinceExpansion.Rooms
             return mesh;
         }
 
-        private static void CreateArcDropletEmitter(Transform parent, int index, Vector3 mouthLocal, Vector3 initVel, float flightTime, float scale)
+        private static void CreateArcDropletEmitter(Transform parent, int index, Vector3 mouthLocal, Vector3 initVel, float flightTime, float scale, int fxLayer)
         {
             var go = new GameObject($"CotR_TurtleArcDrops_{index}");
+            go.layer = fxLayer;
             go.transform.SetParent(parent, false);
             go.transform.localPosition = mouthLocal;
             go.transform.localRotation = Quaternion.LookRotation(initVel.normalized, Vector3.up);
@@ -626,11 +643,12 @@ namespace BluePrinceExpansion.Rooms
             ps.Play();
         }
 
-        private static void CreateSplashDropletEmitter(Transform parent, int index, Vector3 splashLocal, float scale)
+        private static void CreateSplashDropletEmitter(Transform parent, int index, Vector3 splashLocal, float scale, int fxLayer)
         {
             var go = new GameObject($"CotR_TurtleSplashDrops_{index}");
+            go.layer = fxLayer;
             go.transform.SetParent(parent, false);
-            go.transform.localPosition = new Vector3(splashLocal.x, splashLocal.y + 0.008f, splashLocal.z);
+            go.transform.localPosition = new Vector3(splashLocal.x, splashLocal.y + 0.018f, splashLocal.z);
             go.transform.localRotation = Quaternion.Euler(-90f, 0f, 0f); // Emit gently upward (+Y)
 
             var ps = go.AddComponent<ParticleSystem>();
@@ -689,11 +707,12 @@ namespace BluePrinceExpansion.Rooms
             ps.Play();
         }
 
-        private static void CreateSplashFoamParticleEmitter(Transform parent, int index, Vector3 splashLocal, float scale)
+        private static void CreateSplashFoamParticleEmitter(Transform parent, int index, Vector3 splashLocal, float scale, int fxLayer)
         {
             var go = new GameObject($"CotR_TurtleSplashMist_{index}");
+            go.layer = fxLayer;
             go.transform.SetParent(parent, false);
-            go.transform.localPosition = new Vector3(splashLocal.x, splashLocal.y + 0.012f, splashLocal.z);
+            go.transform.localPosition = new Vector3(splashLocal.x, splashLocal.y + 0.024f, splashLocal.z);
             go.transform.localRotation = Quaternion.Euler(-90f, 0f, 0f);
 
             var ps = go.AddComponent<ParticleSystem>();
@@ -816,13 +835,14 @@ namespace BluePrinceExpansion.Rooms
         {
             if (_streamMats[index] != null) return _streamMats[index];
 
-            Shader sh = Shader.Find("Legacy Shaders/Particles/Alpha Blended")
-                        ?? Shader.Find("Sprites/Default")
-                        ?? Shader.Find("Unlit/Transparent");
+            Shader sh = Shader.Find("Sprites/Default")
+                        ?? Shader.Find("Unlit/Transparent")
+                        ?? Shader.Find("Legacy Shaders/Particles/Alpha Blended");
             var mat = new Material(sh)
             {
                 name = $"CotR_OasisTurtleStreamMat_{index}",
                 mainTexture = EnsureStreamTexture(),
+                renderQueue = StreamRenderQueue,
                 hideFlags = HideFlags.DontUnloadUnusedAsset
             };
             SetAlphaMatTint(mat, new Color(0.82f, 0.99f, 0.98f, 0.64f));
@@ -965,16 +985,29 @@ namespace BluePrinceExpansion.Rooms
 
         private static Material EnsureDropletMaterial()
         {
-            if (_vanillaDropletMat != null) return _vanillaDropletMat;
+            if (_oasisDropletMat != null) return _oasisDropletMat;
+            if (_vanillaDropletMat != null)
+            {
+                _oasisDropletMat = new Material(_vanillaDropletMat)
+                {
+                    name = "CotR_OasisDropletMat",
+                    renderQueue = SplashParticleRenderQueue,
+                    hideFlags = HideFlags.DontUnloadUnusedAsset
+                };
+                SetFloatIfProp(_oasisDropletMat, "_SoftParticlesEnabled", 0f);
+                SetFloatIfProp(_oasisDropletMat, "_CameraFadingEnabled", 0f);
+                return _oasisDropletMat;
+            }
             if (_dropletMat != null) return _dropletMat;
 
-            Shader sh = Shader.Find("Legacy Shaders/Particles/Alpha Blended")
-                        ?? Shader.Find("Sprites/Default")
-                        ?? Shader.Find("Unlit/Transparent");
+            Shader sh = Shader.Find("Sprites/Default")
+                        ?? Shader.Find("Unlit/Transparent")
+                        ?? Shader.Find("Legacy Shaders/Particles/Alpha Blended");
             _dropletMat = new Material(sh)
             {
                 name = "CotR_OasisDropletFallbackMat",
                 mainTexture = EnsureDropletFallbackTexture(),
+                renderQueue = SplashParticleRenderQueue,
                 hideFlags = HideFlags.DontUnloadUnusedAsset
             };
             SetAlphaMatTint(_dropletMat, new Color(0.88f, 1.00f, 0.99f, 0.82f));
@@ -983,16 +1016,29 @@ namespace BluePrinceExpansion.Rooms
 
         private static Material EnsureFoamParticleMaterial()
         {
-            if (_vanillaFoamMat != null) return _vanillaFoamMat;
+            if (_oasisFoamParticleMat != null) return _oasisFoamParticleMat;
+            if (_vanillaFoamMat != null)
+            {
+                _oasisFoamParticleMat = new Material(_vanillaFoamMat)
+                {
+                    name = "CotR_OasisFoamParticleMat",
+                    renderQueue = SplashParticleRenderQueue,
+                    hideFlags = HideFlags.DontUnloadUnusedAsset
+                };
+                SetFloatIfProp(_oasisFoamParticleMat, "_SoftParticlesEnabled", 0f);
+                SetFloatIfProp(_oasisFoamParticleMat, "_CameraFadingEnabled", 0f);
+                return _oasisFoamParticleMat;
+            }
             if (_foamParticleMat != null) return _foamParticleMat;
 
-            Shader sh = Shader.Find("Legacy Shaders/Particles/Alpha Blended")
-                        ?? Shader.Find("Sprites/Default")
-                        ?? Shader.Find("Unlit/Transparent");
+            Shader sh = Shader.Find("Sprites/Default")
+                        ?? Shader.Find("Unlit/Transparent")
+                        ?? Shader.Find("Legacy Shaders/Particles/Alpha Blended");
             _foamParticleMat = new Material(sh)
             {
                 name = "CotR_OasisFoamFallbackMat",
                 mainTexture = EnsureDropletFallbackTexture(),
+                renderQueue = SplashParticleRenderQueue,
                 hideFlags = HideFlags.DontUnloadUnusedAsset
             };
             SetAlphaMatTint(_foamParticleMat, new Color(0.90f, 1.00f, 0.99f, 0.52f));

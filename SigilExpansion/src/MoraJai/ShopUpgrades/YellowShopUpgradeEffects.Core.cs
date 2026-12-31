@@ -353,7 +353,7 @@ namespace BluePrinceExpansion
         private float _botanicalAdjacentWaiverArmedAt;
         private bool _forbiddenWaiverActive;
         private float _forbiddenWaiverArmedAt;
-        private readonly List<(FsmInt GemVar, int OriginalCost, bool IsGreenRoom)> _tempWaivedGemCosts = new List<(FsmInt, int, bool)>(24);
+        private readonly List<(string EngineName, FsmInt GemVar, int OriginalCost, bool IsGreenRoom)> _tempWaivedGemCosts = new List<(string, FsmInt, int, bool)>(24);
 
         // Cached Gift Shop souvenir count & Trophy count
         private float _nextTrophyCountRefresh;
@@ -501,21 +501,74 @@ namespace BluePrinceExpansion
             ApplyDailyDraftPoolUpgrades();
         }
 
-        private void OnShopUpgradeConfirmedImmediate(ShopDef shop, int variant)
+        private void OnShopUpgradeConfirmedImmediate(ShopDef shop, int variant, int previousVariant = 0)
         {
             if (shop == null) return;
-            if (shop.Key == "LOCKSMITH" && variant == 2)
-                _lastEmergencyKeyTier = -1; // force immediate rarity sync
-            if (shop.Key == "BOOKSHOP" && variant == 1)
-                ApplyDailyDraftPoolUpgrades();
-            if (shop.Key == "ARMORY" && variant == 1)
-                ApplyDailyDraftPoolUpgrades();
-            if (shop.Key == "ARMORY" && variant == 3 && _currentShop?.Key == "ARMORY")
-                OnRoomChangedForEffects("THE ARMORY", shop);
-            if (shop.Key == "GIFTSHOP" && variant == 2)
+
+            // Reset cached shop price overrides / hover popups so switching variants takes effect immediately
+            RestoreAllShopPriceOverrides();
+            DisarmShopPriceIntercepts();
+            HideJoyaFeastHoverVisuals();
+            HideGiftshopHoverPopup();
+
+            if (shop.Key == "LOCKSMITH")
+            {
+                if (previousVariant == 2 && variant != 2)
+                {
+                    var eng = FindShopRoomEngine(shop);
+                    if (eng != null) RemoveEngineFromPickerList("RARITY BUMP MAJOR", eng);
+                }
+                _lastEmergencyKeyTier = -1; // force immediate rarity sync if entering v2, or clear cached tier if leaving
+            }
+            else if (shop.Key == "BOOKSHOP")
+            {
+                if (previousVariant == 1 && variant != 1)
+                {
+                    var eng = FindShopRoomEngine(shop);
+                    if (eng != null) DraftPoolService.RemoveRoom(eng, IndependentBookshopLists, setPoolRemoval: false);
+                }
+                if (variant == 1)
+                    ApplyDailyDraftPoolUpgrades();
+
+                if (previousVariant == 3 && variant != 3 && _forbiddenTomeRoot != null)
+                {
+                    SetForbiddenTomeHover(false);
+                    Object.Destroy(_forbiddenTomeRoot);
+                    _forbiddenTomeRoot = null;
+                    _forbiddenTomeCollider = null;
+                    _forbiddenTomeLight = null;
+                }
+                if (variant == 3 && _lastBookshopRoomGo != null)
+                    SpawnForbiddenTomeInBookshop(_lastBookshopRoomGo.transform);
+            }
+            else if (shop.Key == "ARMORY")
+            {
+                if (previousVariant == 1 && variant != 1 && GetActiveChessPower() != 2)
+                {
+                    var eng = FindShopRoomEngine(shop);
+                    if (eng != null) DraftPoolService.RemoveRoom(eng, ArmoryDraftPoolLists, setPoolRemoval: false);
+                }
+                if (variant == 1)
+                    ApplyDailyDraftPoolUpgrades();
+
+                if (previousVariant == 3 && variant != 3)
+                {
+                    _lastGarrisonArmoryInside = false;
+                    if (_saveData != null && _saveData.EndedInGarrisonArmory && _saveData.EndedInGarrisonArmoryDay == _currentDayNum)
+                    {
+                        _saveData.EndedInGarrisonArmory = false;
+                        _saveData.EndedInGarrisonArmoryDay = 0;
+                        SaveUpgradedShopsForSlot();
+                    }
+                }
+                if (variant == 3 && _currentShop?.Key == "ARMORY")
+                    OnRoomChangedForEffects("THE ARMORY", shop);
+            }
+            else if (shop.Key == "GIFTSHOP")
+            {
                 SyncBotanicalGiftShopStandingWaiver(_currentShop);
-            if (shop.Key == "BOOKSHOP" && variant == 3 && _lastBookshopRoomGo != null)
-                SpawnForbiddenTomeInBookshop(_lastBookshopRoomGo.transform);
+            }
+
             SyncAllMenuRowVisibility();
         }
 
@@ -1510,6 +1563,20 @@ namespace BluePrinceExpansion
             list.Add(engineGo);
         }
 
+        private static void RemoveEngineFromDraftHelperCategory(string categoryProp, GameObject engineGo)
+        {
+            if (string.IsNullOrEmpty(categoryProp) || engineGo == null) return;
+            var gm = GridManager.Instance;
+            var helper = gm != null ? gm.GetComponent<RoomDraftHelper>() : null;
+            if (helper == null) return;
+            var list = GameBridge.CategoryList(helper, categoryProp);
+            if (list == null) return;
+            IntPtr targetPtr = engineGo.Pointer;
+            for (int i = list.Count - 1; i >= 0; i--)
+                if (list[i] != null && list[i].Pointer == targetPtr)
+                    list.RemoveAt(i);
+        }
+
         // ============================================================================================
         // 10. DEBUG / LIVE VERIFICATION HELPERS (DEBUG TOOLING)
         // ============================================================================================
@@ -1567,10 +1634,12 @@ namespace BluePrinceExpansion
             var shop = FindShopByKey(shopKey) ?? FindShopByRoomName(shopKey);
             if (shop == null || variantNumber < 1 || variantNumber > 3) return false;
 
+            int previousVariant = GetShopUpgradeVariant(shop.Key);
             _upgradedShopVariants[shop.Key] = variantNumber;
             SaveUpgradedShopsForSlot();
             ApplyShopUpgradeToEngine(shop, variantNumber);
-            _instance?.OnShopUpgradeConfirmedImmediate(shop, variantNumber);
+            _instance?.OnShopUpgradeConfirmedImmediate(shop, variantNumber, previousVariant);
+            MoraJaiHouseManager.InvalidateRoomColorCache();
             return true;
         }
 #endif
@@ -1598,11 +1667,13 @@ namespace BluePrinceExpansion
             for (int i = 0; i < AllShops.Length; i++)
             {
                 var shop = AllShops[i];
+                int previousVariant = GetShopUpgradeVariant(shop.Key);
                 _upgradedShopVariants[shop.Key] = variantNumber;
                 ApplyShopUpgradeToEngine(shop, variantNumber);
-                _instance?.OnShopUpgradeConfirmedImmediate(shop, variantNumber);
+                _instance?.OnShopUpgradeConfirmedImmediate(shop, variantNumber, previousVariant);
             }
             SaveUpgradedShopsForSlot();
+            MoraJaiHouseManager.InvalidateRoomColorCache();
             _instance?.RestoreAllShopPriceOverrides();
             _instance?.SyncAllMenuRowVisibility();
             ExpansionCore.DebugInfo($"[YellowShopUpgrades] [Debug] Upgraded all {AllShops.Length} shops to Variant {variantNumber}.");
@@ -1613,11 +1684,26 @@ namespace BluePrinceExpansion
         {
             SyncUpgradedShopsForSlot();
             _upgradedShopVariants.Clear();
+            _lastReupgradedShopKey = null;
             RestoreAllShopEnginesToVanilla();
             SaveUpgradedShopsForSlot();
             DisarmShopPriceIntercepts();
-            _instance?.RestoreAllShopPriceOverrides();
-            _instance?.SyncAllMenuRowVisibility();
+            if (_instance != null)
+            {
+                _instance._lastEmergencyKeyTier = -1;
+                _instance.SyncBotanicalGiftShopStandingWaiver(_instance._currentShop);
+                if (_instance._forbiddenTomeRoot != null)
+                {
+                    _instance.SetForbiddenTomeHover(false);
+                    Object.Destroy(_instance._forbiddenTomeRoot);
+                    _instance._forbiddenTomeRoot = null;
+                    _instance._forbiddenTomeCollider = null;
+                    _instance._forbiddenTomeLight = null;
+                }
+                _instance.RestoreAllShopPriceOverrides();
+                _instance.SyncAllMenuRowVisibility();
+            }
+            MoraJaiHouseManager.InvalidateRoomColorCache();
             ExpansionCore.DebugInfo("[YellowShopUpgrades] [Debug] Reset all shop upgrades to none (vanilla).");
             return true;
         }

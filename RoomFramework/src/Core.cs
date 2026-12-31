@@ -9,7 +9,7 @@ using MelonLoader.Utils;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-[assembly: MelonInfo(typeof(BluePrinceRooms.Core), "YggBp-Rooms", "0.17", "YggBlueprint", null)]
+[assembly: MelonInfo(typeof(BluePrinceRooms.Core), "YggBp-Rooms", "0.18", "YggBlueprint", null)]
 [assembly: MelonGame("Dogubomb", "BLUE PRINCE")]
 [assembly: MelonOptionalDependencies("YggBp-QuickSave")]
 

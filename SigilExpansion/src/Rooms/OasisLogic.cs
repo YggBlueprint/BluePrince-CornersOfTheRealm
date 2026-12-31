@@ -240,25 +240,51 @@ namespace BluePrinceExpansion.Rooms
                 if (_phase != DivePhase.None) return;
                 if (NativeBlueprintUi.HasActiveModal) return;
 
-                Transform currentRoom = ctx?.Instance;
-                if (currentRoom == null)
-                {
-                    var gm = GridManager.Instance;
-                    if (gm != null && gm.LastRoom != null && IsOasisRoomName(gm.LastRoom.name))
-                        currentRoom = gm.LastRoom.transform;
-                }
-                if (currentRoom == null) return;
-
-                // If this is the Outer Room Oasis and Pink Drought has drained its basin, do not dive!
-                if (IsDrainedOuterOasis(currentRoom))
-                    return;
-
                 var player = ExpansionSceneCache.GetPlayerObject();
                 if (player == null)
                 {
                     ExpansionCore.Log.Warning("[OasisLogic] Could not locate 'FPSController - Prince' for pool dive.");
                     return;
                 }
+
+                Vector3 playerPos = player.transform.position;
+                Transform currentRoom = ctx?.Instance;
+                if (currentRoom != null && Vector3.Distance(playerPos, currentRoom.position) > 8.0f)
+                    currentRoom = null;
+
+                if (currentRoom == null)
+                {
+                    // Resolve the active Oasis the player is actually standing inside (critical for Outer Room
+                    // Oases where GridManager.LastRoom does not update, and after Manor <-> Outer Room warps).
+                    SyncOasisCycleAndVisuals(force: true);
+                    float bestDist = 8.0f;
+                    foreach (var kv in _activeOasisMap)
+                    {
+                        var cand = kv.Value;
+                        if (cand == null || !cand.gameObject.activeInHierarchy) continue;
+                        float d = Vector3.Distance(playerPos, cand.position);
+                        if (d < bestDist)
+                        {
+                            bestDist = d;
+                            currentRoom = cand;
+                        }
+                    }
+                }
+
+                if (currentRoom == null)
+                {
+                    var gm = GridManager.Instance;
+                    if (gm != null && gm.LastRoom != null && IsOasisRoomName(gm.LastRoom.name) &&
+                        Vector3.Distance(playerPos, gm.LastRoom.transform.position) <= 8.0f)
+                    {
+                        currentRoom = gm.LastRoom.transform;
+                    }
+                }
+                if (currentRoom == null) return;
+
+                // If this is the Outer Room Oasis and Pink Drought has drained its basin, do not dive!
+                if (IsDrainedOuterOasis(currentRoom))
+                    return;
 
                 StartPoolDive(currentRoom, player);
             }
@@ -357,7 +383,6 @@ namespace BluePrinceExpansion.Rooms
                             SetDiveLowPass(22000f);
                             PlayVanillaWaterSfx("Water 1", 0.72f);
                             PlayVanillaWaterSfx("Water 3", 0.52f);
-                            PlayVanillaWaterSfx("Pool Complete", 0.58f);
                             World.ExpansionAudioService.StartParallelStem("Blessings of the Ajeran", "Blessings of the Ajeran B", true);
                         }
                     }
@@ -587,6 +612,11 @@ namespace BluePrinceExpansion.Rooms
             // Ensure surface Manor GridManager & /TERRAIN are active (e.g. if arriving from Outer Room)
             BluePrinceFramework.Player.PlayerControlService.EnsureSurfaceWorldReady();
 
+            // Synchronize vanilla exterior/interior culling, GridManager outdoor state, House Colliders,
+            // and REEF SWAPPERS when crossing between Manor and Outer Room (CharacterController is disabled
+            // during the dive so Unity does not fire OnTriggerExit/Enter on vanilla boundary triggers!).
+            SyncWorldStateForOasisArrival(_sourceOasis, targetRoom);
+
             // Wake room visuals, colliders, and Addressables meshes
             if (!targetRoom.gameObject.activeSelf)
                 targetRoom.gameObject.SetActive(true);
@@ -640,6 +670,200 @@ namespace BluePrinceExpansion.Rooms
                 _lockedPlayer.transform.rotation = _destFaceRot;
                 Physics.SyncTransforms();
             }
+        }
+
+        private void SyncWorldStateForOasisArrival(Transform sourceRoom, Transform targetRoom)
+        {
+            if (targetRoom == null) return;
+
+            bool toOuter = IsOuterRoomOasis(targetRoom);
+            bool fromOuter = sourceRoom != null && IsOuterRoomOasis(sourceRoom);
+
+            try
+            {
+                var gm = GridManager.Instance;
+                var cullGridGo = BluePrinceFramework.Scene.GameSceneCache.FindTopLevelSceneObject("CULL GRID - GROUNDS/UNDERGROUND");
+                Transform cullGridTf = cullGridGo != null ? cullGridGo.transform : null;
+
+                if (toOuter)
+                {
+                    // 1. Transition GridManager from indoor room state to canonical outdoor state so all
+                    //    ExternalObjects sectors (WEST/SOUTH/DRIVE/EAST) and _onlyForOutside Addressables
+                    //    CollisionTriggers arm and load full 3D geometry instead of staying culled!
+                    if (gm != null)
+                    {
+                        if (gm.CurrentState != GridState.NORMAL)
+                            gm.CurrentState = GridState.NORMAL;
+                        var entranceRoom = gm.GetRoom(2, 0);
+                        if (entranceRoom != null)
+                        {
+                            gm._lastRoomCoordinate = new Vector2Int(2, 0);
+                            gm.LastRoom = entranceRoom;
+                            gm._wasPlayerOutside = false;
+                        }
+                        try { gm.EnableAllExterior(true); } catch { }
+                        try { CollisionTrigger.EnvironmentChangeAction?.Invoke(false); } catch { }
+                    }
+
+                    // 2. Fire native Tile Exit on vanilla House Collider triggers (bypassed because CC is disabled
+                    //    during the dive) and swap REEF SWAPPERS from Inside -> Outside so full 3D grounds
+                    //    replace distant tree/reef cutouts.
+                    if (cullGridTf != null)
+                    {
+                        SendTriggerTransitionIfNeeded(cullGridTf, "Terain Trigger Colliders/House Collider", expectedState: "Out", sendEvent: "Tile Exit");
+                        SendTriggerTransitionIfNeeded(cullGridTf, "Terain Trigger Colliders/House Collider except for Entrance Hall", expectedState: "Out", sendEvent: "Tile Exit");
+                        SendTriggerTransitionIfNeeded(cullGridTf, "Terain Trigger Colliders/House Collider outs from Entrance Hall (1)", expectedState: "Out", sendEvent: "Tile Exit");
+                        SetFsmStateIfNeeded(cullGridTf, "Cull - West Side Fake/REEF SWAPPERS", targetState: "Outside");
+                    }
+
+                    // 3. Wake /TERRAIN, West/South/Drive/East sectors, stream Addressables EnvironmentParts,
+                    //    and ensure real 3D West Path trees/structures are active while fake billboards are off.
+                    var terrain = ExpansionSceneCache.GetTerrainRoot();
+                    if (terrain != null)
+                    {
+                        if (!terrain.activeSelf) terrain.SetActive(true);
+                        var terrainCuller = terrain.GetComponent<Culler>();
+                        if (terrainCuller != null)
+                        {
+                            terrainCuller.CullingType = CullingState.Forced_on;
+                            try { terrainCuller.TurnOn(); } catch { }
+                        }
+
+                        Transform tTf = terrain.transform;
+                        var tCols = tTf.Find("_COLLIDERS");
+                        if (tCols != null && !tCols.gameObject.activeSelf) tCols.gameObject.SetActive(true);
+
+                        string[] sectors = { "WEST SECTOR", "SOUTH SECTOR", "DRIVE SECTOR", "EAST SECTOR" };
+                        for (int i = 0; i < sectors.Length; i++)
+                        {
+                            var secTf = tTf.Find(sectors[i]);
+                            if (secTf == null) continue;
+                            if (!secTf.gameObject.activeSelf) secTf.gameObject.SetActive(true);
+                            Culler secCuller = secTf.GetComponent<ExternalObjects>() ?? secTf.GetComponent<Culler>();
+                            if (secCuller != null)
+                            {
+                                if (secCuller.CullingType == CullingState.Forced_off)
+                                    secCuller.CullingType = CullingState.Auto;
+                                try { secCuller.TurnOn(); } catch { }
+                            }
+                            var envPart = secTf.GetComponent<EnvironmentPart>();
+                            if (envPart != null)
+                            {
+                                try { AddressablesManager.Instance?.SetEnvironmentMeshes(envPart); } catch { }
+                            }
+                        }
+
+                        SetRelActive(tTf, "bilboard WEST fake", false);
+                        SetRelActive(tTf, "DRIVE SECTOR/ALWAYS ON/ONLY FROM HOUSE", false);
+                        SetRelActive(tTf, "DRIVE SECTOR/HIDE FROM HOUSE", true);
+                        SetRelActive(tTf, "SOUTH SECTOR/_CLIFF AREA/_CLIFF TO CULL/FAKE TREES from camp", false);
+                        SetRelActive(tTf, "SOUTH SECTOR/_MAIN AREA/_CULLABLE - main area/CULLABLE FROM WEST PATH", true);
+                        SetRelActive(tTf, "SOUTH SECTOR/_MAIN AREA/_CULLABLE - main area/CULLABLE FROM WEST PATH/Cull from Camp and in house", true);
+                        SetRelActive(tTf, "SOUTH SECTOR/_MAIN AREA/_CULLABLE - main area/CULLABLE FROM WEST PATH/Cyprus - edge bilboard (do not bake)", false);
+                        SetRelActive(tTf, "WEST SECTOR/_SOUTH RIVER/BRIDGE PATH/TREES/Real Trees (to cull)", true);
+                        SetRelActive(tTf, "WEST SECTOR/_SOUTH RIVER/BRIDGE PATH/TREES/Corner Real Trees", true);
+                        SetRelActive(tTf, "WEST SECTOR/_SOUTH RIVER/BRIDGE PATH/ROCKS/Rocks - Cull from Entrance", true);
+                    }
+
+                    var mansion = BluePrinceFramework.Scene.GameSceneCache.GetMansionRoot();
+                    if (mansion != null)
+                    {
+                        if (!mansion.activeSelf) mansion.SetActive(true);
+                        SetRelActive(mansion.transform, "_STATIC - mansion", true);
+                        SetRelActive(mansion.transform, "_STATIC - mansion/NonEntrance", true);
+                        SetRelActive(mansion.transform, "_STATIC - mansion/WSideFacade", true);
+                    }
+
+                    var standalone = BluePrinceFramework.Scene.GameSceneCache.FindTopLevelSceneObject("Standalone Rooms");
+                    if (standalone != null && !standalone.activeSelf)
+                        standalone.SetActive(true);
+
+                    var dayGo = BluePrinceFramework.Scene.GameSceneCache.FindTopLevelSceneObject("DAY");
+                    if (dayGo != null)
+                        SetRelActive(dayGo.transform, "Outdoor Lights", true);
+
+                    ExpansionCore.DebugInfo("[OasisLogic] Synced full outdoor Grounds & West Sector state for Outer Room Oasis arrival.");
+                }
+                else
+                {
+                    // Arriving at a Manor Oasis: sync GridManager tile coordinate & LastRoom immediately so
+                    // indoor room culling and neighboring doorways wake cleanly.
+                    if (gm != null)
+                    {
+                        if (gm.CurrentState != GridState.NORMAL)
+                            gm.CurrentState = GridState.NORMAL;
+                        try { gm.EnableRoomColliders(); } catch { }
+
+                        var roomComp = targetRoom.GetComponent<Room>();
+                        GetManorGridOrigin(out float originX, out float originZ);
+                        float gx = (targetRoom.position.x - originX) / 10f;
+                        float gz = (targetRoom.position.z - originZ) / 10f;
+                        int col = Mathf.RoundToInt(gx);
+                        int rank = Mathf.RoundToInt(gz);
+                        if (col >= 0 && col < 5 && rank >= 0 && rank < 9 &&
+                            Mathf.Abs(gx - col) <= 0.35f && Mathf.Abs(gz - rank) <= 0.35f)
+                        {
+                            gm._lastRoomCoordinate = new Vector2Int(col, rank);
+                            if (roomComp != null) gm.LastRoom = roomComp;
+                            gm._wasPlayerOutside = false;
+                        }
+                    }
+
+                    // Hide exterior West Manor facade whenever arriving inside the Manor so it never
+                    // clips into West-wing (Column A) Manor rooms after arriving from West Path / Outer Room.
+                    var mansion = BluePrinceFramework.Scene.GameSceneCache.GetMansionRoot();
+                    if (mansion != null)
+                        SetRelActive(mansion.transform, "_STATIC - mansion/WSideFacade", false);
+
+                    if (fromOuter && cullGridTf != null)
+                    {
+                        // Fire native Tile Enter on House Collider triggers and swap REEF SWAPPERS back to Inside
+                        // so Manor window/interior culling matches walking indoors normally.
+                        SendTriggerTransitionIfNeeded(cullGridTf, "Terain Trigger Colliders/House Collider", expectedState: "State 1", sendEvent: "Tile Enter");
+                        SendTriggerTransitionIfNeeded(cullGridTf, "Terain Trigger Colliders/House Collider except for Entrance Hall", expectedState: "State 1", sendEvent: "Tile Enter");
+                        SetFsmStateIfNeeded(cullGridTf, "Cull - West Side Fake/REEF SWAPPERS", targetState: "Inside");
+                        ExpansionCore.DebugInfo("[OasisLogic] Synced indoor Manor trigger state for Outer Room -> Manor Oasis arrival.");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ExpansionCore.Log.Warning($"[OasisLogic] SyncWorldStateForOasisArrival note: {ex.Message}");
+            }
+        }
+
+        private static void SendTriggerTransitionIfNeeded(Transform root, string relPath, string expectedState, string sendEvent)
+        {
+            if (root == null) return;
+            var tf = root.Find(relPath);
+            if (tf == null) return;
+            var fsm = tf.GetComponent<PlayMakerFSM>();
+            if (fsm == null) return;
+            if (!string.Equals(fsm.ActiveStateName, expectedState, StringComparison.Ordinal))
+            {
+                try { fsm.SendEvent(sendEvent); } catch { }
+            }
+        }
+
+        private static void SetFsmStateIfNeeded(Transform root, string relPath, string targetState)
+        {
+            if (root == null) return;
+            var tf = root.Find(relPath);
+            if (tf == null) return;
+            var fsm = tf.GetComponent<PlayMakerFSM>();
+            if (fsm == null) return;
+            if (!string.Equals(fsm.ActiveStateName, targetState, StringComparison.Ordinal))
+            {
+                try { fsm.Fsm?.SetState(targetState); } catch { }
+            }
+        }
+
+        private static void SetRelActive(Transform root, string relPath, bool active)
+        {
+            if (root == null) return;
+            var tf = root.Find(relPath);
+            if (tf != null && tf.gameObject.activeSelf != active)
+                tf.gameObject.SetActive(active);
         }
 
         private bool IsDestinationFloorReady()
@@ -706,7 +930,18 @@ namespace BluePrinceExpansion.Rooms
             _lockedCam = null;
 
             if (finishedDest != null)
+            {
                 SyncHudToOasis(finishedDest);
+                if (IsOuterRoomOasis(finishedDest))
+                {
+                    // Re-confirm GridManager outdoor state once CC is re-enabled at the Outer Room
+                    var gm = GridManager.Instance;
+                    if (gm != null)
+                    {
+                        try { gm.EnableAllExterior(true); } catch { }
+                    }
+                }
+            }
 
             ExpansionCore.DebugInfo($"[OasisLogic] Completed Mirage Pool dive arrival at '{finishedDest?.name}' ({_destStandPos}).");
         }
@@ -1927,6 +2162,21 @@ namespace BluePrinceExpansion.Rooms
                 {
                     var r = rooms[i];
                     if (r != null) InspectTransform(r.transform);
+                }
+            }
+
+            // Also scan /Standalone Rooms (depth 2) in case an Outer Room Oasis is parented under Standalone Rooms
+            var standaloneGo = BluePrinceFramework.Scene.GameSceneCache.FindTopLevelSceneObject("Standalone Rooms");
+            if (standaloneGo != null)
+            {
+                Transform st = standaloneGo.transform;
+                for (int i = 0; i < st.childCount; i++)
+                {
+                    Transform ch = st.GetChild(i);
+                    if (ch == null) continue;
+                    InspectTransform(ch);
+                    for (int j = 0; j < ch.childCount; j++)
+                        InspectTransform(ch.GetChild(j));
                 }
             }
 

@@ -65,6 +65,7 @@ namespace BluePrinceExpansion.Chess
         private bool _rookArchivesDisabledToday;
         private bool _dawnEnginePassDone;
         private float _dawnEnginePassAt;
+        private float _dawnEngineFallbackAt;
         private float _nextSlowCheckAt;
 
         // Red Queen dynamic Red-room -> Blue-room 0-Gem waiver state
@@ -72,7 +73,7 @@ namespace BluePrinceExpansion.Chess
         private bool _queenColorCachePostUpgradesSynced;
         private string _lastQueenRoomName;
         private bool _lastQueenBpVisible;
-        private readonly List<(FsmInt GemVar, int OriginalCost)> _queenTempWaivedCosts = new List<(FsmInt, int)>();
+        private readonly List<(string EngineName, FsmInt GemVar, int OriginalCost)> _queenTempWaivedCosts = new List<(string, FsmInt, int)>();
 
         // Mandate of the Realms state
         private bool _mandateTriggeredToday;
@@ -120,6 +121,7 @@ namespace BluePrinceExpansion.Chess
             _instance._lastQueenRoomName = null;
             _instance._dawnEnginePassDone = true;
             _instance._dawnRoomCountBaselineCaptured = true;
+            ExpansionSceneCache.MarkPlanPickerDawnSetupComplete();
             var gm = GridManager.Instance;
             _instance._lastInstantiatedRoomCount = gm?.InstantiatedRoomList != null ? gm.InstantiatedRoomList.Count : 0;
             if (_rookActive && !_instance._rookArchivesDisabledToday)
@@ -138,8 +140,10 @@ namespace BluePrinceExpansion.Chess
             _flagsSyncedForDay = false;
             _rookArchivesDisabledToday = false;
             _dawnEnginePassDone = false;
-            // PLAN PICKER State 110 (Axed Room 1) has a 2.0s Wait before applying Axed Room 1..3 and ascend
-            _dawnEnginePassAt = Time.unscaledTime + 3.1f;
+            // PLAN PICKER dawn setup runs State 1 (5.0s Wait) -> upgrades -> Axed Room 1 (2.0s Wait) ->
+            // Axed Room 1..3 -> Repellent -> Repelled Room Total / State 3 (~7s+ total).
+            _dawnEnginePassAt = Time.unscaledTime + 1.0f;
+            _dawnEngineFallbackAt = Time.unscaledTime + 15.0f;
             _nextSlowCheckAt = Time.unscaledTime + 0.37f;
             _queenStandingWaiverActive = false;
             _queenColorCachePostUpgradesSynced = false;
@@ -204,7 +208,7 @@ namespace BluePrinceExpansion.Chess
                 // 2. Red Knight (bonus Axed rooms) + Red Queen (arm Red->Blue 0-Gem waiver) once PLAN PICKER finishes
                 if (!_dawnEnginePassDone && (_knightActive || _queenActive) && now >= _dawnEnginePassAt)
                 {
-                    if (IsPlanPickerFinishedDawnSetup())
+                    if (IsPlanPickerFinishedDawnSetup() || now >= _dawnEngineFallbackAt)
                     {
                         _dawnEnginePassDone = true;
                         if (_knightActive) ApplyBonusAxedRoomsAtDawn();
@@ -218,7 +222,7 @@ namespace BluePrinceExpansion.Chess
                     }
                     else
                     {
-                        _dawnEnginePassAt = now + 0.6f;
+                        _dawnEnginePassAt = now + 0.4f;
                     }
                 }
 
@@ -498,13 +502,7 @@ namespace BluePrinceExpansion.Chess
 
         private bool IsPlanPickerFinishedDawnSetup()
         {
-            var fsm = GetPlanPickerFsm();
-            if (fsm == null) return true;
-            string st = fsm.ActiveStateName ?? "";
-            if (st.StartsWith("Axed Room", StringComparison.OrdinalIgnoreCase)
-                || st.IndexOf("Throne", StringComparison.OrdinalIgnoreCase) >= 0)
-                return false;
-            return true;
+            return ExpansionSceneCache.IsPlanPickerDawnSetupComplete();
         }
 
         private void ApplyRedRookArchivesUnlock()
@@ -602,6 +600,9 @@ namespace BluePrinceExpansion.Chess
                 var gemCost = fsm.FsmVariables.FindFsmInt("GEM COST");
                 if (gemCost == null || gemCost.Value <= 0) continue;
 
+                // Never temporarily waive (and later restore!) a room permanently Axed to 0 Gems
+                if (ExpansionSceneCache.IsRoomEngineAxed(ch.name)) continue;
+
                 if (!IsBlueRoomEngine(ch.name, fsm, throneAscended)) continue;
 
                 bool alreadyTracked = false;
@@ -615,7 +616,7 @@ namespace BluePrinceExpansion.Chess
                 }
                 if (alreadyTracked) continue;
 
-                _queenTempWaivedCosts.Add((gemCost, gemCost.Value));
+                _queenTempWaivedCosts.Add((ch.name, gemCost, gemCost.Value));
                 gemCost.Value = 0;
                 waivedCount++;
             }
@@ -631,8 +632,8 @@ namespace BluePrinceExpansion.Chess
             int restored = 0;
             for (int i = 0; i < _queenTempWaivedCosts.Count; i++)
             {
-                var (gemVar, orig) = _queenTempWaivedCosts[i];
-                if (gemVar != null && gemVar.Value == 0)
+                var (engineName, gemVar, orig) = _queenTempWaivedCosts[i];
+                if (gemVar != null && gemVar.Value == 0 && !ExpansionSceneCache.IsRoomEngineAxed(engineName))
                 {
                     gemVar.Value = orig;
                     restored++;

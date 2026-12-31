@@ -39,6 +39,7 @@ namespace BluePrinceRooms
         private Transform _inside;
         private int _lastRoomId;
         private int _lastInstantiatedCount = -1;
+        private int _lastPoolChildCount = -1;
         private float _nextSlow;
         private IntPtr _gridPtr;
         private bool _stateSynced;
@@ -46,6 +47,8 @@ namespace BluePrinceRooms
         private float _monkReconcileDeadline;
         private bool _hoveringCustomInteractive;
         private int _appliedHoverCursor;
+        private GameObject _standaloneRoomsGo;
+        private readonly List<Transform> _trackedCustomRooms = new List<Transform>(8);
         private static PlayMakerFSM _globalManagerFsm;
         private static GameObject _nativeTextPopup;
         private static PlayMakerFSM _nativePopupFsm;
@@ -113,6 +116,7 @@ namespace BluePrinceRooms
 
             if (DoorBuilder.Sync(roomTf)) _doorsSynced.Add(roomId);
             if (LightGroupHelper.Apply(roomTf)) _grouped.Add(roomId);
+            TrackCustomRoomTransform(roomTf);
 
             AttachBehaviors(custom, roomTf);
             // Note: do NOT call ApplyColorAndCategoryOnPlace() here — QuickSave's SystemStateManager
@@ -376,6 +380,9 @@ namespace BluePrinceRooms
                 _inside = null;
                 _lastRoomId = 0;
                 _lastInstantiatedCount = -1;
+                _lastPoolChildCount = -1;
+                _standaloneRoomsGo = null;
+                _trackedCustomRooms.Clear();
                 _gridPtr = IntPtr.Zero;
                 _stateSynced = false;
                 _monkReconcileDone = false;
@@ -397,6 +404,9 @@ namespace BluePrinceRooms
                 _monkReconcileDone = false;
                 _monkReconcileDeadline = Time.unscaledTime + 20f;
                 _lastInstantiatedCount = -1;
+                _lastPoolChildCount = -1;
+                _standaloneRoomsGo = null;
+                _trackedCustomRooms.Clear();
                 _placed.Clear();
                 _entered.Clear();
                 _grouped.Clear();
@@ -431,9 +441,12 @@ namespace BluePrinceRooms
 
             var roomsList = gm.InstantiatedRoomList;
             int curRoomCount = roomsList != null ? roomsList.Count : 0;
-            if (curRoomCount != _lastInstantiatedCount || Time.time >= _nextSlow)
+            var spawnPoolsGo = BluePrinceFramework.Scene.GameSceneCache.GetRoomSpawnPools();
+            int curPoolCount = spawnPoolsGo != null ? spawnPoolsGo.transform.childCount : 0;
+            if (curRoomCount != _lastInstantiatedCount || curPoolCount != _lastPoolChildCount || Time.time >= _nextSlow)
             {
                 _lastInstantiatedCount = curRoomCount;
+                _lastPoolChildCount = curPoolCount;
                 _nextSlow = Time.time + 0.5f;
 
                 if (!_monkReconcileDone)
@@ -450,30 +463,49 @@ namespace BluePrinceRooms
                 for (int i = 0; i < roomCount; i++)
                 {
                     var r = rooms[i];
-                    var custom = r != null ? RoomRegistry.Of(r.transform) : null;
-                    if (custom == null) continue;
-
-                    int roomId = r.GetInstanceID();
-                    if (!_doorsSynced.Contains(roomId) && DoorBuilder.Sync(r.transform))
-                        _doorsSynced.Add(roomId);
-                    if (!_grouped.Contains(roomId) && LightGroupHelper.Apply(r.transform))
-                        _grouped.Add(roomId);
-
-                    if (_placed.Add(roomId))
-                    {
-                        UpgradeSystem.IncrementPlaced(custom);
-                        AttachBehaviors(custom, r.transform);
-                        ApplyColorAndCategoryOnPlace(custom, r.transform);
-                        FireTrigger(custom, r.transform, "place", false);
-                        RoomLootSpawner.Enqueue(custom, r.transform);
+                    if (r != null && ProcessDiscoveredCustomRoom(r.transform, r))
                         placedAny = true;
+                }
+
+                // Also discover Outer Room / standalone custom rooms that may live under Room Spawn Pools
+                // or /Standalone Rooms without appearing in GridManager.InstantiatedRoomList.
+                if (spawnPoolsGo != null)
+                {
+                    Transform pt = spawnPoolsGo.transform;
+                    for (int i = 0; i < pt.childCount; i++)
+                    {
+                        Transform ch = pt.GetChild(i);
+                        if (ch == null || !ch.gameObject.activeInHierarchy || ch.position.y < -50f) continue;
+                        if (ProcessDiscoveredCustomRoom(ch, ch.GetComponent<Il2Cpp.Room>()))
+                            placedAny = true;
                     }
                 }
+
+                if (_standaloneRoomsGo == null)
+                    _standaloneRoomsGo = BluePrinceFramework.Scene.GameSceneCache.FindTopLevelSceneObject("Standalone Rooms");
+                if (_standaloneRoomsGo != null)
+                {
+                    Transform st = _standaloneRoomsGo.transform;
+                    for (int i = 0; i < st.childCount; i++)
+                    {
+                        Transform ch = st.GetChild(i);
+                        if (ch == null || !ch.gameObject.activeInHierarchy) continue;
+                        if (ProcessDiscoveredCustomRoom(ch, ch.GetComponent<Il2Cpp.Room>()))
+                            placedAny = true;
+                        for (int j = 0; j < ch.childCount; j++)
+                        {
+                            Transform sub = ch.GetChild(j);
+                            if (sub == null || !sub.gameObject.activeInHierarchy) continue;
+                            if (ProcessDiscoveredCustomRoom(sub, sub.GetComponent<Il2Cpp.Room>()))
+                                placedAny = true;
+                        }
+                    }
+                }
+
                 if (placedAny) RoomRegistry.RefreshDraftAvailability();
             }
 
-            var current = gm.LastRoom;
-            int id = current != null ? current.GetInstanceID() : 0;
+            ResolveActiveCustomRoom(gm, out Transform activeCustomTf, out int id);
             if (id == _lastRoomId) return;
             _lastRoomId = id;
 
@@ -485,12 +517,119 @@ namespace BluePrinceRooms
                 _inside = null;
             }
 
-            var now = current != null ? RoomRegistry.Of(current.transform) : null;
+            var now = activeCustomTf != null ? RoomRegistry.Of(activeCustomTf) : null;
             if (now == null) return;
-            _inside = current.transform;
+            _inside = activeCustomTf;
             bool first = _entered.Add(id);
             if (first) ApplyColorAndCategoryOnFirstEnter(now);
             FireTrigger(now, _inside, first ? "firstEnter" : null, first);
+        }
+
+        [HideFromIl2Cpp]
+        private bool ProcessDiscoveredCustomRoom(Transform roomTf, Il2Cpp.Room r)
+        {
+            if (roomTf == null) return false;
+            var custom = RoomRegistry.Of(roomTf);
+            if (custom == null) return false;
+
+            TrackCustomRoomTransform(roomTf);
+
+            int roomId = r != null ? r.GetInstanceID() : roomTf.GetInstanceID();
+            if (!_doorsSynced.Contains(roomId) && DoorBuilder.Sync(roomTf))
+                _doorsSynced.Add(roomId);
+            if (!_grouped.Contains(roomId) && LightGroupHelper.Apply(roomTf))
+                _grouped.Add(roomId);
+
+            if (_placed.Add(roomId))
+            {
+                UpgradeSystem.IncrementPlaced(custom);
+                AttachBehaviors(custom, roomTf);
+                ApplyColorAndCategoryOnPlace(custom, roomTf);
+                FireTrigger(custom, roomTf, "place", false);
+                RoomLootSpawner.Enqueue(custom, roomTf);
+                return true;
+            }
+            return false;
+        }
+
+        [HideFromIl2Cpp]
+        private void TrackCustomRoomTransform(Transform roomTf)
+        {
+            if (roomTf == null) return;
+            int tfId = roomTf.GetInstanceID();
+            for (int i = _trackedCustomRooms.Count - 1; i >= 0; i--)
+            {
+                var existing = _trackedCustomRooms[i];
+                if (existing == null)
+                {
+                    _trackedCustomRooms.RemoveAt(i);
+                }
+                else if (existing.GetInstanceID() == tfId)
+                {
+                    return;
+                }
+            }
+            _trackedCustomRooms.Add(roomTf);
+        }
+
+        /// <summary>
+        /// Resolves which custom room instance the player is actually inside.
+        /// Prioritizes physical room bounds over <see cref="GridManager.LastRoom"/> so Outer Room
+        /// custom rooms (which never update <c>LastRoom</c>) and direct room-to-room warps (such as
+        /// Manor Oasis &lt;-&gt; Outer Room Oasis) always bind hover/click effects to the room the player
+        /// is actually standing in.
+        /// </summary>
+        [HideFromIl2Cpp]
+        private void ResolveActiveCustomRoom(GridManager gm, out Transform activeCustomTf, out int activeRoomId)
+        {
+            activeCustomTf = null;
+            activeRoomId = 0;
+
+            var playerTf = BluePrinceFramework.Scene.GameSceneCache.GetPlayerTransform();
+            if (playerTf != null && _trackedCustomRooms.Count > 0)
+            {
+                Vector3 p = playerTf.position;
+                for (int i = _trackedCustomRooms.Count - 1; i >= 0; i--)
+                {
+                    Transform rt = _trackedCustomRooms[i];
+                    if (rt == null)
+                    {
+                        _trackedCustomRooms.RemoveAt(i);
+                        continue;
+                    }
+                    if (!rt.gameObject.activeInHierarchy || rt.position.y < -50f) continue;
+
+                    // Quick squared-distance reject before InverseTransformPoint
+                    Vector3 d = p - rt.position;
+                    if (d.x * d.x + d.z * d.z > 64f || d.y < -2.0f || d.y > 7.5f) continue;
+
+                    Vector3 local = rt.InverseTransformPoint(p);
+                    if (Mathf.Abs(local.x) <= 5.25f && Mathf.Abs(local.z) <= 5.25f && local.y >= -1.2f && local.y <= 6.5f)
+                    {
+                        activeCustomTf = rt;
+                        var comp = rt.GetComponent<Il2Cpp.Room>();
+                        activeRoomId = comp != null ? comp.GetInstanceID() : rt.GetInstanceID();
+                        return;
+                    }
+                }
+            }
+
+            var current = gm != null ? gm.LastRoom : null;
+            if (current == null) return;
+
+            Transform curTf = current.transform;
+            if (RoomRegistry.Of(curTf) == null) return;
+
+            // Reject stale GridManager.LastRoom when the player has walked outdoors or warped far away
+            if (playerTf != null)
+            {
+                Vector3 d = playerTf.position - curTf.position;
+                if (d.x * d.x + d.z * d.z > 144f || Mathf.Abs(d.y) > 8.0f)
+                    return;
+            }
+
+            activeCustomTf = curTf;
+            activeRoomId = current.GetInstanceID();
         }
 
         [HideFromIl2Cpp]
@@ -710,12 +849,12 @@ namespace BluePrinceRooms
                 if (!hasHit && BluePrinceFramework.Interaction.ExpansionInputService.IsControllerActive())
                     hasHit = Physics.SphereCast(ray, 0.22f, out hit, 3.0f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
 
-                if (hasHit)
+                if (hasHit && hit.transform != null && hit.transform.IsChildOf(instance))
                 {
                     foreach (var e in effects)
                     {
                         if (!IsClickEffectAvailable(e, room, instance)) continue;
-                        for (var t = hit.transform; t != null && t != instance.parent; t = t.parent)
+                        for (var t = hit.transform; t != null && t != instance; t = t.parent)
                         {
                             if (t.name == e.Object || t.name == ObjModelLoader.CustomPrefix + e.Object || t.name == ObjModelLoader.CustomPrefix + e.Object + " Collider")
                             {

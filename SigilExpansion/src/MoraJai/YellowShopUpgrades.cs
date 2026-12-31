@@ -464,6 +464,7 @@ namespace BluePrinceExpansion
         private static IntPtr _appliedEnginesGridPtr = IntPtr.Zero;
         private static GameObject _cachedUpgradeDiskPrefab;
         private static GameObject _cachedUpgradeDiskIconPrefab;
+        private static string _lastReupgradedShopKey;
         private static YellowShopUpgrades _instance;
 
         public static int GetShopUpgradeVariant(string shopKeyOrName)
@@ -543,7 +544,7 @@ namespace BluePrinceExpansion
             _yellowActiveToday = true;
             ExpansionCore.DebugInfo("[YellowShopUpgrades] Yellow Mora-Jai active — 'SHOP UPGRADE DISK' (15 Gold, 1/day) stocked in all 7 Shops.");
 
-            if (_currentShop != null && !_purchasedToday && HasAnyUnupgradedShop())
+            if (_currentShop != null && !_purchasedToday)
             {
                 var gm = GridManager.Instance;
                 if (gm != null && gm.LastRoom != null)
@@ -575,7 +576,7 @@ namespace BluePrinceExpansion
                     OnShopRoomEnteredEffects(_currentShop, roomGo);
 
                 // Display a 3D Shop Upgrade Disk on the shop counter (interactive in The Armory, decorative in list-menu shops)
-                if (_yellowActiveToday && !_purchasedToday && HasAnyUnupgradedShop() && roomGo != null)
+                if (_yellowActiveToday && !_purchasedToday && roomGo != null)
                     SpawnCounterDiskForShop(roomGo.transform, _currentShop);
             }
             catch (Exception ex)
@@ -1137,9 +1138,9 @@ namespace BluePrinceExpansion
                 out bool specSoldOut,
                 out bool specIsForbiddenStyle);
 
-            // 2. Determine Shop Upgrade Disk Row availability
+            // 2. Determine Shop Upgrade Disk Row availability (available even after all 7 shops are upgraded to re-upgrade a shop)
             bool boughtDiskHere = _purchasedToday && string.Equals(_purchasedInMenuName, state.Shop.MenuObjectName, StringComparison.OrdinalIgnoreCase);
-            bool showDisk = _yellowActiveToday && ((HasAnyUnupgradedShop() && !_purchasedToday) || boughtDiskHere);
+            bool showDisk = _yellowActiveToday && (!_purchasedToday || boughtDiskHere);
             // If Showroom Heist locked the shop today, hide custom rows too
             if (key == "SHOWROOM" && _showroomHeistLockedToday)
             {
@@ -1413,7 +1414,7 @@ namespace BluePrinceExpansion
             }
 
             // 2. Check Shop Upgrade Disk Row
-            bool canBuyDisk = !_purchasedToday && HasAnyUnupgradedShop();
+            bool canBuyDisk = !_purchasedToday;
             if (!specialHit && canBuyDisk && state.DiskRow != null && state.DiskRow.RowRoot != null &&
                 state.DiskRow.RowRoot.activeSelf && state.DiskRow.Collider != null && state.DiskRow.Collider.enabled)
             {
@@ -1486,7 +1487,7 @@ namespace BluePrinceExpansion
 
         private void TryPurchaseDiskFromShop(ShopDef shop)
         {
-            if (shop == null || _purchasedToday || !HasAnyUnupgradedShop()) return;
+            if (shop == null || _purchasedToday) return;
 
             int gold = GameBridge.Count("Gold");
             if (gold < UpgradeDiskCostGold)
@@ -1582,7 +1583,7 @@ namespace BluePrinceExpansion
 
         private void TickArmoryCounterDiskInteraction()
         {
-            if (!_yellowActiveToday || _purchasedToday || !HasAnyUnupgradedShop() ||
+            if (!_yellowActiveToday || _purchasedToday ||
                 _armoryDiskRoot == null || _armoryDiskCollider == null || _currentShop == null || !_currentShop.UsesPhysicalCounterDiskOnly)
             {
                 SetArmoryDiskHover(false);
@@ -1921,18 +1922,17 @@ namespace BluePrinceExpansion
         private static UpgradeOffer TryBuildShopUpgradeOffer()
         {
             SyncUpgradedShopsForSlot();
+            ApplyAllPersistedShopUpgradesToEngines();
 
             int keyUsed = ReadUpgradeDisksInt("Key Used", "key Used");
-            bool isShopDisk = keyUsed == ShopDiskSentinelKey || IsFirstInUpgradeDiskQueue(ShopDiskSentinelKey);
+            bool poppedByEngine = keyUsed == ShopDiskSentinelKey;
+            bool isShopDisk = poppedByEngine || IsFirstInUpgradeDiskQueue(ShopDiskSentinelKey);
             if (!isShopDisk)
                 return null;
 
-            var shop = PickShopToUpgrade();
+            var shop = PickShopToUpgrade(out bool isReupgrade);
             if (shop == null)
-            {
-                ExpansionCore.DebugInfo("[YellowShopUpgrades] All 7 Shops are already permanently upgraded; falling back to standard Upgrade Disk pool.");
                 return null;
-            }
 
             var engineGo = FindShopRoomEngine(shop);
             if (engineGo == null)
@@ -1950,6 +1950,8 @@ namespace BluePrinceExpansion
 
             CaptureOriginalShopTextures(shop, engineFsm);
 
+            // On first-time upgrade, NORTH is the vanilla shop card; on re-upgrade, NORTH is the shop's current upgraded card,
+            // while GetOriginalTextless preserves the clean vanilla base for compositing all 3 upgrade options without doubling.
             Texture baseCard = engineFsm.FsmVariables.FindFsmTexture("NORTH")?.Value
                 ?? engineFsm.FsmVariables.FindFsmTexture("NORTH_textless")?.Value;
             Texture baseTextless = GetOriginalTextless(shop, 0, engineFsm) ?? baseCard;
@@ -1961,7 +1963,8 @@ namespace BluePrinceExpansion
                 variantCards[i] = CompositeCardTexture(baseTextless, ov, shop.Variants[i].DualBorderColor) ?? baseCard;
             }
 
-            ExpansionCore.DebugInfo($"[YellowShopUpgrades] Presenting native 3-option terminal upgrade for '{shop.DisplayName}' (KeyUsed={keyUsed}).");
+            int currentVariant = GetShopUpgradeVariant(shop.Key);
+            ExpansionCore.DebugInfo($"[YellowShopUpgrades] Presenting native 3-option terminal upgrade for '{shop.DisplayName}' (KeyUsed={keyUsed}, reupgrade={isReupgrade}, currentVariant={currentVariant}).");
 
             return new UpgradeOffer
             {
@@ -1969,15 +1972,16 @@ namespace BluePrinceExpansion
                 RoomEngine = engineGo,
                 BaseCard = baseCard,
                 VariantCards = variantCards,
-                OnConfirmed = choice => ConfirmShopUpgrade(shop, choice),
+                OnConfirmed = choice => ConfirmShopUpgrade(shop, choice, poppedByEngine),
                 OnClosed = confirmed => ClearConsumedSentinelKey(confirmed)
             };
         }
 
-        private static ShopDef PickShopToUpgrade()
+        private static ShopDef PickShopToUpgrade(out bool isReupgrade)
         {
-            var allEligible = new List<ShopDef>();
-            var draftedTodayEligible = new List<ShopDef>();
+            isReupgrade = false;
+            var allEligible = new List<ShopDef>(AllShops.Length);
+            var draftedTodayEligible = new List<ShopDef>(AllShops.Length);
 
             var gm = GridManager.Instance;
             var inst = gm != null ? gm.InstantiatedRoomList : null;
@@ -2003,25 +2007,50 @@ namespace BluePrinceExpansion
             }
 
             var pool = draftedTodayEligible.Count > 0 ? draftedTodayEligible : allEligible;
-            if (pool.Count == 0) return null;
-            return pool[UnityEngine.Random.Range(0, pool.Count)];
+            if (pool.Count > 0)
+                return pool[UnityEngine.Random.Range(0, pool.Count)];
+
+            // All 7 shops are already upgraded: mirror vanilla Post Upgrade Disks (random already-upgraded shop, noRepeat)
+            isReupgrade = true;
+            var reupgradePool = new List<ShopDef>(AllShops.Length);
+            for (int i = 0; i < AllShops.Length; i++)
+            {
+                var s = AllShops[i];
+                if (AllShops.Length > 1 && string.Equals(s.Key, _lastReupgradedShopKey, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                reupgradePool.Add(s);
+            }
+            if (reupgradePool.Count == 0)
+            {
+                for (int i = 0; i < AllShops.Length; i++)
+                    reupgradePool.Add(AllShops[i]);
+            }
+            if (reupgradePool.Count == 0) return null;
+            return reupgradePool[UnityEngine.Random.Range(0, reupgradePool.Count)];
         }
 
-        private static void ConfirmShopUpgrade(ShopDef shop, int variantNumber)
+        private static void ConfirmShopUpgrade(ShopDef shop, int variantNumber, bool poppedByEngine = false)
         {
             if (shop == null || variantNumber < 1 || variantNumber > 3) return;
+
+            int previousVariant = GetShopUpgradeVariant(shop.Key);
+            if (previousVariant > 0)
+                _lastReupgradedShopKey = shop.Key;
 
             _upgradedShopVariants[shop.Key] = variantNumber;
             SaveUpgradedShopsForSlot();
             ExpansionSaveState.Save();
 
             ApplyShopUpgradeToEngine(shop, variantNumber);
-            _instance?.OnShopUpgradeConfirmedImmediate(shop, variantNumber);
+            _instance?.OnShopUpgradeConfirmedImmediate(shop, variantNumber, previousVariant);
+            MoraJaiHouseManager.InvalidateRoomColorCache();
 
             var v = shop.Variants[variantNumber - 1];
-            ExpansionCore.DebugInfo($"[YellowShopUpgrades] Permanently upgraded '{shop.DisplayName}' -> '{v.Title}' (variant {variantNumber}).");
+            string verb = previousVariant > 0 ? $"Changed '{shop.DisplayName}' upgrade (v{previousVariant} -> v{variantNumber})" : $"Permanently upgraded '{shop.DisplayName}' (v{variantNumber})";
+            ExpansionCore.DebugInfo($"[YellowShopUpgrades] {verb} -> '{v.Title}'.");
 
-            RemoveOneSentinelFromUpgradeDiskQueue();
+            if (!poppedByEngine)
+                RemoveOneSentinelFromUpgradeDiskQueue();
         }
 
         private static void ClearConsumedSentinelKey(bool confirmed)
@@ -2129,7 +2158,12 @@ namespace BluePrinceExpansion
 
             var gemCost = fsm.FsmVariables.FindFsmInt("GEM COST");
             if (gemCost != null)
-                gemCost.Value = variant.GemCostOverride >= 0 ? variant.GemCostOverride : snap.GemCost;
+            {
+                if (ExpansionSceneCache.IsRoomEngineAxed(shop.EngineName))
+                    gemCost.Value = 0;
+                else
+                    gemCost.Value = variant.GemCostOverride >= 0 ? variant.GemCostOverride : snap.GemCost;
+            }
 
             var rarityStr = fsm.FsmVariables.FindFsmString("RARITY");
             var rOv = fsm.FsmVariables.FindFsmInt("RARITY OVERRIDE");
@@ -2159,6 +2193,19 @@ namespace BluePrinceExpansion
                     val += ", Upgrade";
                 }
                 typeStr.Value = val;
+            }
+
+            // Clean up any other variant's dual-type lists/categories first (supports switching upgrades cleanly!)
+            for (int vIdx = 0; vIdx < shop.Variants.Length; vIdx++)
+            {
+                var other = shop.Variants[vIdx];
+                if (other == null) continue;
+                if (!string.IsNullOrEmpty(other.ExtraPickerList) &&
+                    !string.Equals(other.ExtraPickerList, variant.ExtraPickerList, StringComparison.OrdinalIgnoreCase))
+                    RemoveEngineFromPickerList(other.ExtraPickerList, engineGo);
+                if (!string.IsNullOrEmpty(other.ExtraCategoryProp) &&
+                    !string.Equals(other.ExtraCategoryProp, variant.ExtraCategoryProp, StringComparison.OrdinalIgnoreCase))
+                    RemoveEngineFromDraftHelperCategory(other.ExtraCategoryProp, engineGo);
             }
 
             // Register dual-type color/category tags into PLAN PICKER & RoomDraftHelper
@@ -2233,9 +2280,27 @@ namespace BluePrinceExpansion
                 var rarityStr = fsm.FsmVariables.FindFsmString("RARITY");
                 if (rarityStr != null && !string.IsNullOrEmpty(snap.Rarity)) rarityStr.Value = snap.Rarity;
                 var gemCost = fsm.FsmVariables.FindFsmInt("GEM COST");
-                if (gemCost != null) gemCost.Value = snap.GemCost;
+                if (gemCost != null)
+                    gemCost.Value = ExpansionSceneCache.IsRoomEngineAxed(shop.EngineName) ? 0 : snap.GemCost;
                 var rOv = fsm.FsmVariables.FindFsmInt("RARITY OVERRIDE");
                 if (rOv != null) rOv.Value = snap.RarityOverride;
+
+                for (int vIdx = 0; vIdx < shop.Variants.Length; vIdx++)
+                {
+                    var varDef = shop.Variants[vIdx];
+                    if (varDef == null) continue;
+                    if (!string.IsNullOrEmpty(varDef.ExtraPickerList))
+                        RemoveEngineFromPickerList(varDef.ExtraPickerList, engineGo);
+                    if (!string.IsNullOrEmpty(varDef.ExtraCategoryProp))
+                        RemoveEngineFromDraftHelperCategory(varDef.ExtraCategoryProp, engineGo);
+                }
+
+                if (shop.Key == "LOCKSMITH")
+                    RemoveEngineFromPickerList("RARITY BUMP MAJOR", engineGo);
+                else if (shop.Key == "BOOKSHOP")
+                    BluePrinceFramework.Rooms.DraftPoolService.RemoveRoom(engineGo, IndependentBookshopLists, setPoolRemoval: false);
+                else if (shop.Key == "ARMORY" && GetActiveChessPower() != 2)
+                    BluePrinceFramework.Rooms.DraftPoolService.RemoveRoom(engineGo, ArmoryDraftPoolLists, setPoolRemoval: false);
             }
         }
 
